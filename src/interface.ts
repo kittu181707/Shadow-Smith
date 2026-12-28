@@ -1,5 +1,6 @@
 import { Heist, type Cue, clamp, field } from './heist.js';
 
+import { Foley } from './foley.js';
 export class Interface {
   private el = document.createElement('div');
   private events = new AbortController();
@@ -12,10 +13,14 @@ export class Interface {
   private heading = document.createElement('div');
   private caption = document.createElement('div');
   private clock = document.createElement('span');
-  private audio?: AudioContext;
+  private foley = new Foley();
+  private risk = document.createElement('div');
+  private dial = document.createElement('div');
+  private zone = document.createElement('b');
+  private needle = document.createElement('i');
+  private legend = document.createElement('div');
   private dragging = false;
   private last = '';
-  private muted = false;
 
   constructor(
     container: HTMLElement,
@@ -39,6 +44,20 @@ export class Interface {
     .ss-raid .ss-time{top:max(48px,5%);right:3%;font-variant-numeric:tabular-nums;color:#ffdc97}
     .ss-raid .ss-help{background:linear-gradient(90deg,transparent,#060b12cc 18%,#060b12cc 82%,transparent);padding:.67em 2.8em;border-bottom:1px solid #d4a76d55;bottom:4%;left:50%;transform:translateX(-50%);max-width:95%;width:max-content;font-size:.86em;text-align:center;color:#ffe6b5}
     `;
+    style.textContent += `
+    .ss-raid .ss-risk{position:absolute;left:50%;top:12%;transform:translateX(-50%);width:min(30vw,285px);text-align:center;color:#faf1dc;font:600 12px Georgia,serif;letter-spacing:.16em;text-shadow:1px 2px 4px black}
+    .ss-raid .ss-pick{position:absolute;left:50%;bottom:17%;transform:translateX(-50%);width:min(85vw,480px);background:linear-gradient(90deg,transparent,#080d12ec 14%,#080d12ec 86%,transparent);padding:20px 42px 25px;text-align:center;font:normal 15px Georgia;letter-spacing:.08em;color:#f8dcaa}
+    .ss-raid .ss-track{margin-top:18px;position:relative;height:24px;border-block:1px solid #be965d88;background:repeating-linear-gradient(90deg,#b3ae9744 0 1px,transparent 1px 5%)}
+    .ss-raid .ss-track b,.ss-raid .ss-track i{position:absolute;inset-block:0;width:23%;background:#dea04a8f;border-inline:1px solid #ffe0a4}
+    .ss-raid .ss-track i{width:3px;inset-block:-6px;background:white;box-shadow:0 0 9px white}
+    `;
+    this.risk.className = 'ss-risk';
+    this.dial.className = 'ss-pick';
+    const track = document.createElement('div');
+    track.className = 'ss-track';
+    track.append(this.zone, this.needle);
+    this.dial.append(this.legend, track);
+    root.append(this.risk, this.dial);
     const label = document.createElement('div');
     label.className = 'ss-chapter';
     label.textContent = 'I   /   The iron heist';
@@ -84,7 +103,7 @@ export class Interface {
       (e) => {
         if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.code === 'KeyM') {
-          this.muted = !this.muted;
+          this.foley.toggle();
           return;
         }
         if ((e.code === 'Enter' || e.code === 'KeyR') && !this.panel.hidden) {
@@ -152,53 +171,39 @@ export class Interface {
       sprint: !!(down('ShiftLeft') || down('ShiftRight')),
       jump: this.pressed.has('Space'),
       use: this.pressed.has('KeyE'),
+      sneak: !!down('KeyC'),
+      coin: this.pressed.has('KeyF'),
     };
     this.h.rearView = this.keys.has('KeyQ');
     this.pressed.clear();
     return i;
   }
   sound(cue: Cue) {
-    if (this.muted || !window.AudioContext) return;
-    const ac = (this.audio ??= new AudioContext());
-    if (ac.state === 'suspended') void ac.resume().catch(() => {});
-    const [from, to, duration] = {
-      start: [620, 220, 0.22],
-      steal: [1200, 89, 0.85],
-      magnet: [78, 920, 0.46],
-      win: [190, 1280, 0.65],
-      lose: [157, 32, 0.65],
-      jump: [130, 300, 0.12],
-      tooFar: [110, 70, 0.21],
-    }[cue];
-    if (cue === 'win')
-      for (const offset of [0.7, 1.04, 1.38]) {
-        const knock = ac.createOscillator(),
-          env = ac.createGain(),
-          at = ac.currentTime + offset;
-        knock.type = 'triangle';
-        knock.frequency.setValueAtTime(172, at);
-        knock.frequency.exponentialRampToValueAtTime(61, at + 0.09);
-        env.gain.setValueAtTime(0.26, at);
-        env.gain.exponentialRampToValueAtTime(0.0001, at + 0.11);
-        knock.connect(env).connect(ac.destination);
-        knock.start(at);
-        knock.stop(at + 0.12);
-      }
-    const source = ac.createOscillator(),
-      volume = ac.createGain(),
-      at = ac.currentTime;
-    source.type = 'triangle';
-    source.frequency.setValueAtTime(from, at);
-    source.frequency.exponentialRampToValueAtTime(to, at + duration);
-    volume.gain.setValueAtTime(0.105, at);
-    volume.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-    source.connect(volume).connect(ac.destination);
-    source.start(at);
-    source.stop(at + duration);
+    this.foley.sound(cue);
   }
   paint() {
     const h = this.h,
       p = h.paused ? 'pause' : h.phase;
+    this.foley.update(h);
+    this.risk.hidden = p !== 'approach' || h.picking || (!h.lure && h.exposure === 0);
+    if (!this.risk.hidden) {
+      const word = h.watched
+        ? 'IN SIGHT'
+        : h.audible
+          ? 'FOOTSTEPS HEARD'
+          : h.lure
+            ? 'DISTRACTED   ' + h.lure.toFixed(1) + ' s'
+            : 'SUSPICIOUS';
+      this.risk.textContent = word + (h.exposure ? '    ' + Math.ceil(100 * h.exposure) + '%' : '');
+      this.risk.style.color = h.exposure > 0.3 ? '#ff8456' : '#fff1cd';
+    }
+    this.dial.hidden = p !== 'approach' || !h.picking;
+    if (!this.dial.hidden) {
+      this.legend.textContent = 'TUMBLER   ' + (h.pins + 1) + ' / 3     ·     STRIKES   ' + h.misses + ' / 3';
+      this.needle.style.left = h.dial * 100 + '%';
+      this.zone.style.left = (h.notch - 0.115) * 100 + '%';
+      this.zone.style.background = h.aligned ? '#97d8b6dd' : '#dea04a8f';
+    }
     if (p !== this.last) {
       this.last = p;
       const menu = p === 'pause' || p === 'ready' || h.ended;
@@ -213,17 +218,23 @@ export class Interface {
               ? 'Paused'
               : p === 'won'
                 ? 'Iron secured'
-                : 'Core stolen';
+                : h.detected
+                  ? 'Alarm raised'
+                  : 'Core stolen';
         this.caption.textContent =
           p === 'ready'
-            ? 'Your sister sleeps under the Hollow King’s curse. Steal the first of five cores to forge the Dawnblade.'
+            ? 'The Hollow King cursed your sister. Lift the sentry’s key, crack the iron seal and escape with the first core of the Dawnblade.'
             : p === 'pause'
-              ? 'WASD move  ·  Mouse look  ·  Shift sprint  ·  Space jump  ·  E interact  ·  M sound'
+              ? 'WASD move  ·  C sneak  ·  F distract  ·  Mouse look  ·  Shift sprint  ·  Space jump  ·  E interact  ·  M sound'
               : p === 'won'
                 ? 'One of five cores recovered in ' +
                   h.elapsed.toFixed(1) +
                   ' seconds. From her room, you hear three knocks.'
-                : 'The iron thief caught you. Sprint back across the bridge and spring the magnet as it gets close.';
+                : h.detected
+                  ? h.misses >= 3
+                    ? 'Three missed pins tripped the alarm. Press E as the needle crosses the gold band.'
+                    : 'The sentry caught you. Toss a coin at the bridge, then hold C and slip behind him.'
+                  : 'The iron thief caught you. Sprint back across the bridge and spring the magnet as it gets close.';
         this.button.textContent =
           p === 'ready' ? 'Begin heist   →' : p === 'pause' ? 'Resume   →' : 'Retry heist   ↻';
       }
@@ -235,17 +246,36 @@ export class Interface {
     const arrow = Math.cos(heading) > 0.82 ? '↑' : Math.sin(heading) > 0 ? '→' : '←';
     const title =
       h.phase === 'approach'
-        ? 'Steal the Iron Core'
+        ? !h.hasKey
+          ? 'Lift the sentry’s key'
+          : h.picking
+            ? 'Crack the iron seal'
+            : 'Steal the Iron Core'
         : h.phase === 'escape'
           ? 'Lure the thief to the magnet'
           : 'Bank the core at the forge';
     this.status.textContent = title + '    ' + (distance > 2 ? arrow + ' ' + Math.ceil(distance) + ' m' : '');
-    this.clock.textContent = 'Fe   /   ' + h.elapsed.toFixed(1) + ' s';
+    this.clock.textContent =
+      (h.sneak ? 'Crouch   /   ' : h.hasKey ? 'Key   /   ' : 'Fe   /   ') + h.elapsed.toFixed(1) + ' s';
     this.help.textContent =
       h.phase === 'approach'
-        ? h.nearCore
-          ? 'E   ·   Steal the Iron Core'
-          : 'WASD   Move      /      Shift   Sprint      /      Mouse   Look      /      P   Pause'
+        ? h.picking
+          ? 'E   ·   Set the pin when the gold band turns green'
+          : !h.hasKey
+            ? h.canLift
+              ? 'E   ·   Lift key'
+              : h.guardDistance >= 12
+                ? 'WASD   Move     /     Shift   Sprint     /     Approach the bridge'
+                : h.lure > 0
+                  ? 'Hold C   ·   Sneak behind the sentry on the left side of the bridge'
+                  : h.coinCooldown > 0
+                    ? 'Stay low   ·   Wait for another coin'
+                    : 'F   ·   Toss a coin over the right parapet'
+            : h.nearCore
+              ? 'E   ·   Pick the lock'
+              : h.guardDistance < 6
+                ? 'Keep C held   ·   Slip past him toward the temple'
+                : 'Reach the iron seal   ·   Shift to sprint'
         : h.phase === 'escape'
           ? h.thiefDelay > field.grace
             ? 'The guardian wakes!'
@@ -268,6 +298,6 @@ export class Interface {
     this.events.abort();
     this.unlock();
     this.el.remove();
-    void this.audio?.close();
+    this.foley.dispose();
   }
 }

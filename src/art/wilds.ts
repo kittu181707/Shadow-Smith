@@ -41,12 +41,25 @@ export class Batch {
   }
   mount(root: T.Group) {
     if (!this.stamps.length) return;
-    const mesh = new T.InstancedMesh(this.geometry, this.mat, this.stamps.length);
-    this.stamps.forEach(({ m, c }, i) => {
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, c);
-    });
-    root.add(mesh);
+    // Only submit undergrowth in visible patches instead of the entire valley.
+    const chunks = new Map<number, typeof this.stamps>();
+    for (const item of this.stamps) {
+      const x = item.m.elements[12],
+        z = item.m.elements[14];
+      const cell = this.stamps.length > 110 ? Math.floor(x / 13) * 100 + Math.floor(z / 14) : 0;
+      const list = chunks.get(cell) ?? [];
+      list.push(item);
+      chunks.set(cell, list);
+    }
+    for (const list of chunks.values()) {
+      const mesh = new T.InstancedMesh(this.geometry, this.mat, list.length);
+      list.forEach(({ m, c }, i) => {
+        mesh.setMatrixAt(i, m);
+        mesh.setColorAt(i, c);
+      });
+      mesh.computeBoundingSphere();
+      root.add(mesh);
+    }
   }
 }
 
@@ -224,7 +237,7 @@ function fernBed(root: T.Group) {
   g.computeVertexNormals();
   const leaves = new Batch(
     g,
-    new T.MeshLambertMaterial({ map: leaf, alphaTest: 0.46, side: T.DoubleSide, emissive: 0x0e1808 }),
+    new T.MeshBasicMaterial({ map: leaf, color: 0x8091aa, alphaTest: 0.46, side: T.DoubleSide }),
   );
   for (let j = 0; j < 325; j++) {
     const x = (r() > 0.42 ? 1 : -1) * (2.16 + Math.pow(r(), 1.5) * 6),
@@ -259,7 +272,7 @@ export function wilds(root: T.Group) {
     (s) =>
       new Batch(
         new T.PlaneGeometry(),
-        new T.MeshLambertMaterial({ map: crown(s), side: T.DoubleSide, alphaTest: 0.36 }),
+        new T.MeshBasicMaterial({ map: crown(s), color: 0x516481, side: T.DoubleSide, alphaTest: 0.36 }),
       ),
   );
   const tree = (x: number, y: number, z: number, h: number) => {

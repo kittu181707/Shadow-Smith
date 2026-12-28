@@ -1,5 +1,6 @@
 import * as ENGINE from '@gnsx/genesys.js';
 import * as T from 'three';
+import { makeWatch } from './art/sentry.js';
 import { makeValley } from './art/valley.js';
 import { makeSmith, makeThief } from './art/actors.js';
 import { Heist, clamp, field } from './heist.js';
@@ -27,15 +28,26 @@ function createRaid() {
   const pursuerShadow = shadow.clone();
   root.add(shadow, pursuerShadow);
   const h = new Heist();
+  const watch = makeWatch(root, valley.haze);
+  let run = 0,
+    lower = 0;
   let t = 0;
   function draw(dt: number) {
     if (!h.paused) t += dt;
     hero.root.position.set(h.x, h.y, h.z);
     hero.root.rotation.y = h.face;
     shadow.position.set(h.x, 0.018, h.z);
-    hero.animate(t, h.ended || h.paused ? 0 : h.speed / field.sprint);
+    hero.animate(t, h.ended ? 0 : h.speed, h.gait, h.sneak, h.y, h.picking ? 0.87 : Math.sin(h.touch * 5.9));
+    watch(h, t);
+    run += ((h.ended ? 0 : clamp((h.speed - field.walk) / 3.87, 0, 1)) - run) * (1 - Math.exp(-dt * 6));
+    lower += (Number(h.sneak) - lower) * (1 - Math.exp(-dt * 8));
+    const fov = 55 + run * 6 - lower * 3;
+    if (Math.abs(camera.fov - fov) > 0.02) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     const carrying = h.phase === 'escape' || h.phase === 'safe';
-    thief.root.visible = carrying || h.ended;
+    thief.root.visible = carrying || (h.ended && !h.detected);
     pursuerShadow.visible = thief.root.visible;
     pursuerShadow.position.set(h.thiefX, 0.016, h.thiefZ);
     shadow.scale.x = 1 + h.y * 0.78;
@@ -45,7 +57,7 @@ function createRaid() {
       Math.atan2(h.x - h.thiefX, h.z - h.thiefZ),
       h.phase === 'safe' || h.phase === 'won' ? 1.45 : 0,
     );
-    thief.animate(t, h.phase === 'escape' ? 1 : 0.4);
+    thief.animate(t, h.phase === 'escape' && h.thiefDelay <= 0 ? field.chase : 0);
     const core = valley.core;
     if (carrying) core.position.set(h.x - 0.33 * Math.sin(h.face), 1.18 + h.y, h.z - 0.33 * Math.cos(h.face));
     else if (h.phase === 'won') core.position.set(field.homeX, 1.48, field.homeZ);
@@ -63,14 +75,14 @@ function createRaid() {
     if (vz > 0) arm = Math.min(arm, (h.z + 33.05) / vz);
     arm = clamp(arm, 1.1, zoom);
     const close = h.phase === 'approach' ? clamp((field.altar + 8 - h.z) / 6, 0, 1) : 0;
-    const focus = 1.49 + h.y * 0.55;
+    const focus = 1.49 + h.y * 0.55 - 0.19 * lower + 0.021 * run * Math.sin(h.gait * 2 * Math.PI);
     const pitch = h.phase === 'ready' ? 0.003 : reveal ? -0.072 : rear ? 0.08 : h.pitch - close * 0.062;
     camera.position.set(
       h.x + (h.phase === 'ready' ? -1.18 : rear ? 0.85 : (0.59 + close * 0.44) * Math.cos(yaw)) - vx * arm,
       focus + arm * Math.tan(rear ? 0.08 : h.pitch),
       h.z + (rear ? 0 : 0.59 * Math.sin(yaw)) - vz * arm,
     );
-    camera.rotation.set(-pitch, -yaw, 0, 'YXZ');
+    camera.rotation.set(-pitch, -yaw, 0.005 * run * Math.sin(h.gait * Math.PI), 'YXZ');
     camera.updateMatrixWorld();
   }
   draw(0);

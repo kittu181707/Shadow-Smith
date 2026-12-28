@@ -30,6 +30,7 @@ export function makeValley() {
     new T.MeshBasicMaterial({ color: 0x8bdeef }),
   );
   const paving = surface('path', 0xc8c6c7);
+  paving.roughness = 0.34;
   const ground = surface('soil', 0x8b9475);
   const trim = new Batch(block, surface('rock', 0x9c9889, 0.33));
   for (const s of [-1, 1])
@@ -156,6 +157,37 @@ export function makeValley() {
     parent.add(spr);
     return spr;
   }
+  // Rain pools settle between uneven stones. Reflect the nearby torch lights.
+  const puddles = new Batch(
+    new T.CircleGeometry(1, 21),
+    new T.MeshStandardMaterial({
+      color: 0x314351,
+      roughness: 0.13,
+      metalness: 0.18,
+      opacity: 0.52,
+      transparent: true,
+      depthWrite: false,
+      normalMap: surface('rock', 0xffffff, 0.62).normalMap,
+      normalScale: new T.Vector2(0.042, 0.042),
+    }),
+  );
+  const wet = seed(483);
+  for (let i = 0; i < 36; i++) {
+    const x = (wet() - 0.5) * 3.7,
+      z = 11 - wet() * 40;
+    for (let j = 0; j < 4; j++)
+      puddles.add(
+        x + 0.45 * wet() - 0.21,
+        0.005 + j * 0.0003,
+        z + 0.21 * wet(),
+        0.064 + 0.38 * wet(),
+        0.04 + 0.22 * wet(),
+        1,
+        wet(),
+        -Math.PI / 2,
+      );
+  }
+  puddles.mount(root);
   const fires: T.Group[] = [];
   const tongue = canvasMap(128, 256, (c) => {
     const fill = c.createLinearGradient(0, 244, 0, 4);

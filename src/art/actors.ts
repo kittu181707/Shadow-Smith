@@ -481,7 +481,7 @@ function mantle(spine: THREE.Group, cloth: THREE.Material, enemy: boolean) {
   };
 }
 
-function legs(upper: Pattern, boot: Pattern, armor: Pattern, side: number) {
+function legs(upper: Pattern, boot: Pattern, armor: Pattern, shoe: Pattern, side: number) {
   upper.loft(
     0x494242,
     [
@@ -507,7 +507,7 @@ function legs(upper: Pattern, boot: Pattern, armor: Pattern, side: number) {
     12,
   );
   // The calf tapers to a strapped ankle and a boot with a distinct toe and heel.
-  boot.loft(
+  shoe.loft(
     soot,
     [
       [-47, 6, 13.5, 5],
@@ -515,6 +515,15 @@ function legs(upper: Pattern, boot: Pattern, armor: Pattern, side: number) {
       [-41, 6, 12.8, 5],
       [-39, 5.8, 10, 2.6],
       [-35, 5.5, 7],
+      [-32, 5.65, 6.8],
+    ],
+    12,
+    0.79,
+  );
+  boot.loft(
+    soot,
+    [
+      [-36, 5.4, 6.5],
       [-31, 6, 7],
       [-27, 5.6, 6.7, -0.8],
       [-20, 6.7, 7.7, -1],
@@ -526,7 +535,7 @@ function legs(upper: Pattern, boot: Pattern, armor: Pattern, side: number) {
     12,
     0.79,
   );
-  boot.loft(
+  shoe.loft(
     0x272327,
     [
       [-48, 0.3, 0.3, 5],
@@ -792,7 +801,10 @@ function makeActor(enemy: boolean) {
     const upper = new Pattern(),
       boot = new Pattern(),
       armor = new Pattern();
-    legs(upper, boot, armor, s);
+    const shoe = new Pattern();
+    legs(upper, boot, armor, shoe, s);
+    const ankle = joint(knee, 'Ankle ' + s, 0, -37, 0);
+    shoe.finish(joint(ankle, 'Sole', 0, 37, 0), leather);
     upper.finish(thigh, leather);
     boot.finish(knee, leather);
     armor.finish(knee, iron);
@@ -804,52 +816,68 @@ function makeActor(enemy: boolean) {
     sleeve.finish(arm, leather);
     plate.finish(arm, iron);
     gauntlet.finish(elbow, iron);
-    return { s, thigh, knee, arm, elbow };
+    return { s, thigh, knee, ankle, arm, elbow };
   });
   let previous = 0,
-    phase = 0,
-    run = 0;
-  function animate(time: number, speed: number) {
+    travel = 0,
+    moving = 0,
+    pace = 0,
+    duck = 0,
+    air = 0;
+  // Two-link leg solve. Each planted ankle travels back by the ground distance
+  // covered during stance, then arcs forward while the other boot takes weight.
+  function animate(time: number, speed: number, gait?: number, crouch = false, altitude = 0, reach = 0) {
     const dt = Math.max(0, Math.min(0.1, time - previous));
     previous = time;
-    run += (speed - run) * (1 - Math.exp(-dt * 19));
-    phase = (phase + dt * (enemy ? 10 : 11.3 + 3 * run)) % tau;
-    const stride = sin(phase) * run;
-    const breath = sin(2.65 * time);
-    // Limit downward travel by the lower boot's projected toe and heel.
-    let height = 0.905 + run * (0.051 * pow(sin(phase + 0.25), 2) - 0.062);
-    hips.rotation.y = -0.13 * stride;
-    spine.position.y = 0.004 * breath;
-    spine.rotation.set((enemy ? 0.17 : 0.028) + run * 0.26, 0.35 * stride, 0.025 * stride, 'YXZ');
-    head.rotation.set(
-      -run * 0.24 - 0.035 + breath * 0.024,
-      -stride * 0.2 + 0.06 * sin(1.6 * time),
-      -0.024 * stride,
-    );
-    for (const { s, thigh, knee, arm, elbow } of sides) {
-      const swing = s * stride;
-      const recovery = Math.max(0, s * cos(phase - 0.14)) * run;
-      thigh.rotation.set(-0.075 - 0.71 * swing - 0.68 * recovery - 0.24 * run, 0.08 * s, 0.042 * s);
-      knee.rotation.x = 0.145 + 1.21 * recovery + 0.22 * run;
-      const a = thigh.rotation.x,
-        b = a + knee.rotation.x;
-      const foot = 0.43 * cos(a) + 0.48 * cos(b) + Math.max(0.185 * sin(b), -0.085 * sin(b));
-      height = Math.max(height, foot - 0.005);
+    const blend = 1 - Math.exp(-dt * 17);
+    moving += (Math.min(1, speed / 1.3) - moving) * blend;
+    pace += (THREE.MathUtils.smoothstep(speed, 2.48, 6.35) - pace) * blend;
+    duck += (Number(crouch) - duck) * blend;
+    air += (Math.min(1, altitude * 4) - air) * blend;
+    travel = gait ?? travel + (dt * speed) / (1.02 + 0.67 * pace);
+    const beat = Math.PI * travel,
+      stride = cos(beat) * moving;
+    const breath = sin(time * 2.65),
+      lean = 0.045 + 0.21 * pace + 0.36 * duck + 0.16 * reach;
+    const stance = 0.48 - 0.248 * pace;
+    const contact = Math.cos(2 * beat - Math.PI * 2 * stance);
+    const height =
+      0.888 - 0.221 * duck - moving * (0.058 + 0.037 * pace + (0.018 + 0.041 * pace) * contact) - 0.085 * air;
+    hips.position.set(0.026 * sin(beat) * moving, height, 0);
+    hips.rotation.set(0, -0.09 * stride, 0.035 * stride);
+    spine.rotation.set(lean + 0.018 * breath, 0.29 * stride, -0.059 * stride, 'YXZ');
+    head.rotation.set(-lean * 0.78 + 0.16 * reach, -0.17 * stride + 0.045 * sin(time * 1.6), 0.022 * stride);
+    for (const { s, thigh, knee, ankle, arm, elbow } of sides) {
+      const u = (travel * 0.5 + (s === 1 ? 0 : 0.5)) % 1;
+      const swing = Math.max(0, (u - stance) / (1 - stance));
+      const lift = sin(Math.PI * swing);
+      const length = (1.01 + 0.68 * pace) * (1 - duck) + 0.64 * duck;
+      const span = Math.min(0.41, stance * length);
+      const z =
+        moving *
+        span *
+        (u < stance ? 1 - (2 * u) / stance : -cos(Math.PI * swing) - 0.25 * pace * sin(2 * Math.PI * swing));
+      const toe = moving * (0.26 + 0.74 * pace) * lift * (1.25 - 1.45 * swing);
+      const rise = lift * moving * (0.13 + 0.27 * pace) * (1.22 - 0.62 * swing);
+      const forward = z * (1 - air) + air * s * 0.27;
+      const drop = height - 0.11 - rise - 0.13 * air;
+      const d = THREE.MathUtils.clamp(Math.hypot(drop, forward), 0.075, 0.799);
+      const hipAngle = -Math.atan2(forward, drop) - Math.acos((0.43 ** 2 + d * d - 0.37 ** 2) / (0.86 * d));
+      const bend = Math.acos((d * d - 0.43 ** 2 - 0.37 ** 2) / (2 * 0.43 * 0.37));
+      thigh.rotation.set(hipAngle, 0, 0.029 * s);
+      knee.rotation.x = bend;
+      ankle.rotation.x = toe - hipAngle - bend + 0.21 * air;
       const weighted = s < 0 && !enemy;
+      const pump = s * stride;
       arm.rotation.set(
-        (enemy ? -0.42 : 0.11) + swing * (weighted ? 0.36 : 0.75) + 0.04 * breath + 0.2 * run,
-        0.11 * s * run,
-        s * (0.128 + 0.068 * run + 0.016 * breath),
+        0.1 + (0.45 + 0.34 * pace) * pump * (weighted ? 0.65 : 1) + 0.23 * pace - 0.68 * reach - 0.3 * duck,
+        0.12 * s,
+        s * (0.16 + 0.26 * air + 0.055 * pace + 0.02 * breath),
         'ZXY',
       );
-      elbow.rotation.set(
-        (enemy ? -0.83 : weighted ? -0.34 : -0.24) - run * (weighted ? 0.53 : 1.04) + 0.16 * swing,
-        -s * 0.13,
-        -s * 0.095,
-      );
+      elbow.rotation.set(-0.34 - 0.81 * pace - 0.48 * duck + 0.17 * pump - 0.34 * reach, -s * 0.1, -s * 0.08);
     }
-    hips.position.y = height;
-    drape(time, run);
+    drape(time, 0.22 * moving + 0.78 * pace);
   }
   animate(0, 0);
   return { root, animate };
