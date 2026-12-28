@@ -63,9 +63,10 @@ export const TRAP_U = 3.5,
 export const TRAPS = BEARING.map((_, i) => toWorld(i, TRAP_U, TRAP_D));
 
 export const HOUSE = { x: -8.1, z: -0.6, yaw: 0.72, minX: -5.2, maxX: 4.35, minZ: -3.4, maxZ: 3.3 };
-export const ANVIL: [number, number] = [-4.35, 3.6];
+export const ANVIL: [number, number] = [-2.6, 5.7];
+export const BED: [number, number] = [-5.2, 2.4];
 export const HIDEOUT: [number, number] = [7.84, 9.35];
-export const DOOR: [number, number] = [-7.2, 5.4];
+export const DOOR: [number, number] = [-7, 4.35];
 
 export type Circle = [x: number, z: number, r: number];
 /** Pines rooted on the rim of the home rock, between the roads. */
@@ -78,6 +79,8 @@ export const SOLID: Circle[] = [
   ...SOCKETS.map(([x, z]): Circle => [x, z, 0.72]),
   ...TRAPS.map(([x, z]): Circle => [x, z, 1.2]),
   ...HOME_PINES,
+  [ANVIL[0], ANVIL[1], 0.6],
+  [BED[0], BED[1], 0.85],
 ];
 
 export function pushHouse(x: number, z: number, r: number): [number, number] {

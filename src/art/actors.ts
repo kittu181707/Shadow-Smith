@@ -821,10 +821,17 @@ function makeActor(enemy: boolean) {
       plate = new Pattern(),
       gauntlet = new Pattern();
     arms(sleeve, plate, gauntlet, s, enemy);
-    if (s < 0 && !enemy) warhammer(gauntlet);
     sleeve.finish(arm, leather);
     plate.finish(arm, iron);
     gauntlet.finish(elbow, iron);
+    if (s < 0 && !enemy) {
+      const tool = new THREE.Group();
+      tool.name = 'Hammer';
+      elbow.add(tool);
+      const head = new Pattern();
+      warhammer(head);
+      head.finish(tool, iron);
+    }
     return { s, thigh, knee, ankle, arm, elbow };
   });
   let previous = 0,
