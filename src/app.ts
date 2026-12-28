@@ -58,7 +58,8 @@ export function boot(container: HTMLElement) {
   const controls = new Controls(hud.root, saga, set, signal);
   let menu: 'title' | 'pause' | 'won' | 'options' | 'keys' | 'records' | undefined = 'title';
   let saved = -1;
-  let warm = 0;
+  let warm = 0,
+    ready = false;
 
   // Portrait of home, shown while the bell rings.
   const insetTarget = new T.WebGLRenderTarget(256, 144, { samples: 0 });
@@ -369,10 +370,13 @@ export function boot(container: HTMLElement) {
     }
   }
   function tick(dt: number) {
-    const loading = progress() < 1 || warm < 3;
+    // Sounds are fetched later, on the first click. That must never bring the loading screen back.
+    const loading = warm < 3;
     if (loading) {
       hud.progress(Math.min(0.96, progress() * 0.96));
-      if (progress() >= 1) warm++;
+      // Nothing to see behind the loading screen, so leave the machine free to decode.
+      if (!(ready ||= progress() >= 1)) return;
+      warm++;
     } else if (warm++ === 3) hud.progress(1);
     // Fixed 1/120 steps: the same night on every screen.
     if (!menu && !saga.paused) {
@@ -427,9 +431,9 @@ export function boot(container: HTMLElement) {
   quality();
   resize();
   show('title');
-  raf = requestAnimationFrame(frame);
+  if (!new URLSearchParams(location.search).has('test')) raf = requestAnimationFrame(frame);
   return {
-    saga, stage, hud, pipe, gov, tick, show, controls,
+    saga, stage, hud, pipe, gov, tick, show, controls, loaded: progress,
     freeze() {
       stopped = true;
       cancelAnimationFrame(raf);

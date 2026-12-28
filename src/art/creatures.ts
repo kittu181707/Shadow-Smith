@@ -1,388 +1,734 @@
 import * as T from 'three';
-import { Pattern, joint, makeThief } from './actors.js';
-import { rng } from '../sim/layout.js';
-import { surface } from './surfaces.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Pattern, warhammer } from './actors.js';
+import { Body, Cape, dress, model } from './cast.js';
+import { NOISE, patch, surface, weather } from './surfaces.js';
 
 const { sin, cos, PI, max, min } = Math;
 const tau = PI * 2;
 const glow = (r: number, g: number, b: number) => new T.MeshBasicMaterial({ color: new T.Color(r, g, b), side: T.DoubleSide });
-const skin = (opts: T.MeshStandardMaterialParameters) =>
-  new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, ...opts });
-const ELEMENT_TINT = [0x8a8f98, 0xd9c79a, 0x3f8f78, 0xaebfda, 0x5a2030];
-const EYES: [number, number, number][] = [[5, 1.8, 0.5], [4.4, 3.2, 1.2], [1, 5, 3], [1.6, 2.8, 5.4], [5.4, 0.7, 0.5]];
-
-export type ImpPose = {
-  run: number;
-  gait: number;
-  held: number;
-  dangle: boolean;
-  carry: boolean;
-  sit: boolean;
-  knock: number;
-  wave: number;
+const skin = (opts: T.MeshStandardMaterialParameters) => new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, ...opts });
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (a: number, b: number, x: number) => {
+  const t = min(1, max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 };
+const mirror = () => new T.MeshStandardMaterial({ color: 0xdfe9f7, metalness: 1, roughness: 0.07, side: T.DoubleSide, envMapIntensity: 1.7 });
+
+/** Living shadow: the sculpt's own detail in near-black, a cold rim, and smoke eating at the edges. */
+function shade(mat: T.MeshStandardMaterial, rim: T.Color, dark: number, smoke: number) {
+  const m = mat.clone();
+  m.transparent = false;
+  const uniforms = { uRim: { value: rim }, uDark: { value: dark }, uSmoke: { value: smoke }, uTime: weather.time };
+  m.userData.uniforms = uniforms;
+  patch(m, 'shade', (s) => {
+    Object.assign(s.uniforms, uniforms);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest=position;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform vec3 uRim; uniform float uDark,uSmoke,uTime; varying vec3 vRest; ${NOISE}`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {float l=dot(diffuseColor.rgb,vec3(.3,.55,.15)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(l)*vec3(.34,.32,.42),uDark)*mix(1.,.62,uDark);}`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {float f=pow(1.-abs(dot(normal,normalize(vViewPosition))),2.6);
+        float n=fbm(gl_FragCoord.xy*.012+vec2(0.,-uTime*.6)); totalEmissiveRadiance+=uRim*f*(.35+1.3*n);
+        if(uSmoke>0.&&f>.62&&n<uSmoke)discard;}`,
+      );
+  });
+  return m;
+}
+
+const RIM = [0xff8a4a, 0xffd890, 0x4affc0, 0x86b4ff, 0xff4030];
+const EYES: [number, number, number][] = [[6, 2.2, 0.6], [5, 3.6, 1.4], [1.2, 6, 3.8], [1.8, 3.2, 6.4], [6.4, 0.9, 0.6]];
+export type ImpPose = { run: number; gait: number; held: number; dangle: boolean; carry: boolean; sit: boolean; knock: number; wave: number };
 const REST: ImpPose = { run: 0, gait: 0, held: 0, dangle: false, carry: false, sit: false, knock: 0, wave: 0 };
-/**
- * A stolen shadow: about knee-high to the king, all head, ears and guilty eyes.
- * `kind` is the element it is dressed for; the ribboned one belongs to someone.
- */
-export function makeImp(kind: number, ribbon = false) {
-  const root = new T.Group();
-  const hip = joint(root, 'hip', 0, 34, 0);
-  const body = joint(hip, 'body', 0, 0, 0);
-  const head = joint(body, 'head', 0, 29, 1);
-  const dark = ribbon ? 0x2a2634 : 0x24202c;
-  const hide = skin({ roughness: 0.62, emissive: ribbon ? 0x15101f : 0x0c0912, emissiveIntensity: 1 });
-  const metal = surface('iron', 0xffffff, 1);
-  metal.vertexColors = true;
-  metal.side = T.DoubleSide;
-  metal.color.setRGB(2.4, 2.6, 3.2);
-  if (kind === 3) {
-    metal.map = null;
-    metal.color.set(0xffffff);
-    metal.metalness = 1;
-    metal.roughness = 0.08;
-  }
-  const b = new Pattern(),
-    h = new Pattern(),
-    m = new Pattern(),
-    hm = new Pattern();
-  const fur = ([x, y, z]: [number, number, number], a: number, v: number): [number, number, number] => {
-    const k = 1 + 0.05 * sin(a * 9 + v * 20);
-    return [x * k, y, z * k];
-  };
-  b.loft(dark, [[-9, 4, 4], [-6, 11, 10, 1], [2, 13, 12, 2], [12, 11, 10, 1], [22, 7.5, 7], [30, 5, 5]], 16, 1, fur);
-  b.strip(dark, [0, -3, -9], [0, 3, -22], 2.2, 1.4);
-  b.strip(dark, [0, 3, -22], [3, 14, -29], 1.4, 0.4);
-  h.loft(dark, [[-3, 4, 4], [1, 12, 11, 1], [8, 17, 15, 1], [16, 17.5, 15, 0], [24, 13, 11.5, -1], [30, 5, 5, -2], [32, 0.3, 0.3, -2]], 20, 1, fur);
-  for (const s of [-1, 1]) {
-    // Bat ears, stubby horns
-    h.patch(dark, 4, 5, (u, v) => {
-      const w = (u - 0.5) * 11 * sin(PI * min(1, 0.18 + v * 0.86));
-      return [s * (12 + v * 19), 19 + v * 15 + w * 0.6, -1 - v * 7 + Math.abs(u - 0.5) * 5 - 3 + w * 0.3];
-    }, (_u, v) => 0.7 + v * 0.7);
-    if (!ribbon) h.strip(0x6a5a50, [s * 7, 27, 1], [s * 9, 37, -1], 2.4, 0.3);
-  }
-  if (!ribbon) {
-    const c = ELEMENT_TINT[kind];
-    if (kind === 1) for (let i = 0; i < 3; i++) m.loft(c, [[-4 + i * 9, 13 - i * 2, 12 - i * 2], [0 + i * 9, 14.5 - i * 2, 13.4 - i * 2], [4 + i * 9, 12 - i * 2, 11 - i * 2]], 16);
-    else m.loft(c, [[-2, 13.6, 12.6, 2], [0, 14.4, 13.4, 2], [12, 12.6, 11.6, 1], [20, 9, 8.6], [21, 8, 7.6]], 12, 0.8);
-    hm.loft(c, [[17, 18.4, 16, 0], [18.5, 19, 16.6, 0], [26, 14, 12.6, -1], [32, 5, 5, -2], [35, 0.4, 0.4, -2]], 14, 0.85);
-    if (kind === 2) hm.strip(0xd08a5a, [0, 33, -2], [0, 49, -2], 1.1, 0.4);
-  }
-  b.finish(body, hide);
-  h.finish(head, hide);
-  if (!ribbon) {
-    m.finish(body, metal);
-    hm.finish(head, metal);
-  }
-  const eyeMat = glow(...(ribbon ? ([3.2, 3.6, 4.6] as [number, number, number]) : EYES[kind]));
+
+export type Imp = { root: T.Group; kind: number; animate(t: number, pose?: Partial<ImpPose>): void };
+/** A stolen shadow in the Hollow King's livery: horned, long-eared, knee-high and guilty. */
+export function makeImp(kind: number, ribbon = false): Imp {
+  return ribbon ? makeRibbon() : makeDemon(kind);
+}
+const hides: T.Material[][] = [];
+const bone = (m: T.MeshStandardMaterial) => {
+  m.metalness = 0;
+  m.roughness = 0.62;
+  m.side = T.DoubleSide;
+  // Old bone: stained in every hollow, dry on the ridges.
+  m.color.setRGB(0.62, 0.56, 0.47);
+};
+/** Lay a scanned skull out facing +Z, centred, `width` metres across. */
+function mount(src: T.Object3D, width: number) {
+  const g = new T.Group(),
+    m = src.clone(true);
+  m.position.set(0, 0, 0);
+  g.add(m);
+  g.updateMatrixWorld(true);
+  const b = new T.Box3().setFromObject(m, true),
+    k = width / (b.max.x - b.min.x);
+  m.scale.multiplyScalar(k);
+  m.position.copy(b.getCenter(new T.Vector3()).multiplyScalar(-k));
+  m.traverse((o) => {
+    o.castShadow = o.receiveShadow = true;
+  });
+  return g;
+}
+/** Where the sockets are on each skull, as x, y, z offsets from its centre, and how wide it sits. */
+const SKULL: { width: number; eye: [number, number, number]; size: number; at: [number, number, number]; tilt: number }[] = [
+  { width: 0.37, eye: [0.082, 0.05, 0.05], size: 0.03, at: [0, 0.1, 0.15], tilt: 0.25 }, // wolf
+  { width: 0.4, eye: [0.09, 0.045, 0.1], size: 0.034, at: [0, 0.09, 0.14], tilt: 0.2 }, // cougar
+  { width: 0.72, eye: [0.1, -0.03, 0.11], size: 0.03, at: [0, 0.25, 0.16], tilt: 0.3 }, // caribou
+  { width: 0.41, eye: [0.085, 0.04, 0.1], size: 0.03, at: [0, 0.09, 0.15], tilt: 0.22 }, // bear
+  { width: 0.5, eye: [0.11, -0.04, 0.1], size: 0.03, at: [0, 0.26, 0.15], tilt: 0.3 }, // horned deer
+];
+function makeDemon(kind: number): Imp {
+  const body = new Body('imp', 1.5, {
+    onReady(b) {
+      const keep = (hides[kind] ??= []);
+      b.meshes.forEach((m, n) => (m.material = keep[n] ??= shade(m.material as T.MeshStandardMaterial, new T.Color(RIM[kind]).multiplyScalar(0.34), 0.8, 0.3)));
+      const h = b.slot('head');
+      if (h) h.scale.setScalar(0.55);
+    },
+  });
+  const { width, eye, size, at, tilt } = SKULL[kind];
+  const face = new T.Group();
+  face.position.set(...at);
+  face.rotation.x = tilt;
+  body.follow('head').add(face);
+  const fire = glow(...EYES[kind]);
   const eyes = [-1, 1].map((s) => {
-    const e = new T.Mesh(new T.SphereGeometry(0.038, 12, 10), eyeMat);
-    e.position.set(s * 0.067, 0.105, 0.15);
-    e.scale.set(0.95, ribbon ? 1.45 : 1.15, 0.4);
-    e.rotation.z = ribbon ? 0 : s * -0.35;
-    head.add(e);
+    const e = new T.Mesh(new T.SphereGeometry(size * 0.62, 14, 10), fire);
+    e.position.set(s * eye[0] * 0.92, eye[1], eye[2] - 0.012);
+    face.add(e);
     return e;
   });
-  if (ribbon) {
-    const red = new T.MeshStandardMaterial({ color: 0xc21822, roughness: 0.6, side: T.DoubleSide, emissive: 0x4a0508 });
-    for (const s of [-1, 1]) {
-      const loop = new T.Mesh(new T.TorusGeometry(0.055, 0.017, 6, 14), red);
-      loop.scale.set(1.25, 0.8, 1);
-      loop.position.set(0.1 + s * 0.065, 0.31, 0.02);
-      loop.rotation.set(0, 0.2, s * 0.45);
-      const tail = new T.Mesh(new T.PlaneGeometry(0.035, 0.17, 1, 3), red);
-      tail.position.set(0.1 + s * 0.035, 0.22, 0.06);
-      tail.rotation.z = s * 0.3;
-      head.add(loop, tail);
-    }
-    const knot = new T.Mesh(new T.SphereGeometry(0.026, 8, 6), red);
-    knot.position.set(0.1, 0.31, 0.03);
-    head.add(knot);
-  }
-  const limb = (parent: T.Group, x: number, y: number, len: number, r: number, foot: boolean, s: number) => {
-    const j = joint(parent, 'limb', x, y, 0),
-      p = new Pattern();
-    p.loft(dark, [[-len, r * 0.7, r * 0.7], [-len * 0.5, r * 0.85, r * 0.85], [0, r, r], [3, r * 0.5, r * 0.5]], 8);
-    if (foot) p.loft(0x1a161f, [[-len - 2, 4, 8, 3], [-len + 1, 4.4, 7.4, 2.6], [-len + 4, 2.4, 3, 0]], 10);
-    else for (let i = -1; i < 2; i++) p.strip(0x1a161f, [i * 1.6, -len, 0], [i * 2.8 - s, -len - 7, 2], 1.3, 0.3, 5);
-    p.finish(j, hide);
-    return { j, s };
-  };
-  const legs = [-1, 1].map((s) => limb(hip, s * 6, -6, 25, 4, true, s));
-  const arms = [-1, 1].map((s) => limb(body, s * 11, 21, 22, 3.2, false, s));
-  let blink = 0,
-    prev = 0;
+  void model('skulls').then((sk) => {
+    const src = sk?.scene.getObjectByName('skull_' + kind);
+    if (!src) return;
+    src.traverse((o) => {
+      if (o instanceof T.Mesh) bone(o.material as T.MeshStandardMaterial);
+    });
+    face.add(mount(src, width));
+  });
   return {
-    root,
+    root: body.root,
     kind,
-    animate(t: number, pose: Partial<ImpPose> = {}) {
+    animate(t, pose = {}) {
       const p = { ...REST, ...pose };
-      const dt = max(0, min(0.1, t - prev));
-      prev = t;
-      blink = blink > 0 ? blink - dt * 7 : Math.random() < dt * 0.4 ? 1 : 0;
-      eyes.forEach((e) => (e.scale.y = (ribbon ? 1.45 : 1.15) * (blink > 0 ? 0.12 : 1)));
-      const b2 = p.gait * PI,
-        s0 = sin(b2) * p.run;
-      hip.position.y = p.sit ? 0.12 : 0.34 + Math.abs(cos(b2)) * 0.07 * p.run;
-      body.rotation.set(0.32 * p.run + 0.03 * sin(t * 2.2) - (p.carry ? 0.2 : 0), s0 * 0.16, sin(t * 1.7) * 0.03);
-      head.rotation.set(-0.24 * p.run + (p.sit ? 0.1 : 0), 0.2 * sin(t * 0.9) * (1 - p.run), 0.09 * sin(t * 1.3));
-      for (const { j, s } of legs) j.rotation.x = p.sit ? -1.5 : p.dangle ? 0.9 * sin(t * 17 + s * 1.5) : -s * s0 * 1.05;
-      for (const { j, s } of arms) {
-        j.rotation.set(p.dangle ? 0.5 * sin(t * 15 + s) : s * s0 * 0.9, 0, s * (0.3 + 0.1 * sin(t * 2)));
-        if (p.carry) j.rotation.set(-2.75, 0, -s * 0.15);
-        if (p.dangle) j.rotation.z = s * (1.5 + 0.5 * sin(t * 19 + s));
-        if (s > 0 && p.knock) j.rotation.x = -1.5 - 0.35 * sin(t * 18);
-        if (s > 0 && p.wave) j.rotation.set(0, 0, 2.5 + 0.35 * sin(t * 9));
+      const { rig } = body;
+      rig.animate(t, p.run * 3.6, p.gait, false, 0, 0);
+      // Prowling: weight forward, head low and hunting, claws open.
+      const hunch = 0.42 + 0.22 * p.run + 0.03 * sin(t * 2.1);
+      rig.hips.position.y -= 0.05;
+      rig.spine.rotation.x += p.dangle ? -0.3 : hunch;
+      rig.head.rotation.x -= p.dangle ? 0 : hunch * 0.85 + 0.12 * sin(t * 0.9);
+      rig.head.rotation.y += 0.35 * sin(t * 0.8 + kind) * (1 - p.run);
+      rig.head.rotation.z = 0.12 * sin(t * 1.3 + kind);
+      for (const { arm, elbow, thigh, knee, s } of rig.sides) {
+        arm.rotation.x -= 0.35 + 0.35 * p.run;
+        arm.rotation.z += s * (0.22 + 0.05 * sin(t * 1.7));
+        elbow.rotation.x -= 0.35;
+        if (p.carry) {
+          arm.rotation.set(-1.5 - hunch, 0, s * 0.12);
+          elbow.rotation.set(-0.95, 0, -s * 0.25);
+        }
+        if (p.dangle) {
+          arm.rotation.set(-0.6 + 0.6 * sin(t * 15 + s), 0, s * (1.3 + 0.5 * sin(t * 13)));
+          thigh.rotation.x = 0.5 * sin(t * 16 + s * 1.5);
+          knee.rotation.x = 0.7;
+        }
+        if (p.knock) {
+          arm.rotation.set(-1.35, 0, s * 0.05);
+          elbow.rotation.set(-0.45 - 0.3 * sin(t * 8 + s), 0, 0);
+        }
       }
+      body.settle();
+      eyes.forEach((e) => e.scale.setScalar(1 + 0.15 * sin(t * 11 + kind) * sin(t * 3.1)));
     },
   };
 }
-export type Imp = ReturnType<typeof makeImp>;
+/** The one with the ribbon. Look closely: it is the size of a little girl. */
+function makeRibbon(): Imp {
+  const body = new Body('sister', 1.04, {
+    onReady(b) {
+      const rim = new T.Color(0x8fa6ff).multiplyScalar(0.55);
+      for (const m of b.meshes) {
+        const name = ((m.material as T.Material).name ?? '') as string;
+        m.material = name === 'eyes' ? glow(3.4, 3.8, 5) : shade(m.material as T.MeshStandardMaterial, rim, 1, 0.42);
+        (m.material as T.MeshStandardMaterial).vertexColors = false;
+        if (name !== 'eyes') (m.material as T.MeshStandardMaterial).color.setRGB(0.09, 0.085, 0.12);
+      }
+    },
+  });
+  const head = body.follow('head');
+  const horn = new T.MeshStandardMaterial({ color: 0x2a2228, roughness: 0.5 });
+  for (const s of [-1, 1]) {
+    const h = new T.Mesh(new T.ConeGeometry(0.019, 0.1, 8), horn);
+    h.position.set(s * 0.045, 0.145, 0.025);
+    h.rotation.z = -s * 0.35;
+    head.add(h);
+  }
+  const bow = makeBow(1.15);
+  bow.position.set(0.062, 0.128, 0.03);
+  bow.rotation.z = -0.35;
+  head.add(bow);
+  return {
+    root: body.root,
+    kind: 4,
+    animate(t, pose = {}) {
+      const p = { ...REST, ...pose };
+      const { rig } = body;
+      rig.animate(t, p.run * 3, p.gait, false, 0, 0);
+      if (p.sit) {
+        rig.hips.position.y = 0.34;
+        rig.spine.rotation.x = 0.16;
+        for (const { thigh, knee, ankle, arm, elbow, s } of rig.sides) {
+          thigh.rotation.set(-1.95, 0, s * 0.12);
+          knee.rotation.x = 2.2;
+          ankle.rotation.x = -0.25;
+          arm.rotation.set(-0.85, 0, -s * 0.12);
+          elbow.rotation.set(-0.9, 0, -s * 0.5);
+        }
+      }
+      const [r, l] = rig.sides;
+      if (p.carry) for (const { arm, elbow, s } of rig.sides) {
+        arm.rotation.set(-1.2, 0, s * 0.1);
+        elbow.rotation.set(-1.1, 0, -s * 0.35);
+      }
+      if (p.knock) {
+        r.arm.rotation.set(-1.5, 0, -0.1);
+        r.elbow.rotation.x = -0.55 - 0.45 * max(0, sin(t * 14));
+      }
+      if (p.wave) {
+        l.arm.rotation.set(0, 0, 2.5);
+        l.elbow.rotation.set(0, 0, 0.3 + 0.4 * sin(t * 8));
+      }
+      rig.head.rotation.y += 0.18 * sin(t * 0.7) * (1 - p.run);
+      body.settle();
+    },
+  };
+}
+function makeBow(k = 1) {
+  const g = new T.Group();
+  const red = new T.MeshStandardMaterial({ color: 0xb3121c, roughness: 0.45, side: T.DoubleSide, emissive: 0x2a0306 });
+  for (const s of [-1, 1]) {
+    const loop = new T.PlaneGeometry(0.075, 0.042, 12, 4),
+      p = loop.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) / 0.075 + 0.5,
+        v = p.getY(i) / 0.042;
+      const open = sin(u * PI);
+      p.setXYZ(i, s * (0.006 + 0.05 * sin(u * PI * 0.5) * (u < 0.5 ? u * 2 : 1) * (u < 0.5 ? 1 : 1 - (u - 0.5) * 1.7)), v * 0.045 * (0.35 + open) + 0.006 * open, 0.02 * open * (u < 0.5 ? 1 : -0.6));
+    }
+    loop.computeVertexNormals();
+    const tail = new T.PlaneGeometry(0.022, 0.1, 2, 8),
+      q = tail.attributes.position;
+    for (let i = 0; i < q.count; i++) {
+      const v = 0.5 - q.getY(i) / 0.1;
+      q.setXYZ(i, q.getX(i) * (1 + v) + s * v * 0.035, -v * 0.1, 0.008 * sin(v * 7) + 0.01);
+    }
+    tail.computeVertexNormals();
+    g.add(new T.Mesh(loop, red), new T.Mesh(tail, red));
+  }
+  g.add(new T.Mesh(new T.SphereGeometry(0.0115, 12, 10), red));
+  g.scale.setScalar(k);
+  g.traverse((o) => (o.castShadow = true));
+  return g;
+}
+
+/** The young blacksmith: leather yoke and tunic, a red hood and cape cut from real moving cloth. */
+export function makeSmith() {
+  const body = new Body('smith', 1.8, {
+    armed: true,
+    onReady(b) {
+      for (const m of b.meshes) {
+        const mat = m.material as T.MeshStandardMaterial;
+        mat.side = T.DoubleSide;
+        mat.metalness = 0;
+        mat.roughness = Math.max(0.55, mat.roughness);
+        mat.color.setRGB(1.5, 1.32, 1.2);
+      }
+    },
+  });
+  const cloth = surface('cloth', 0xffffff, 3);
+  cloth.color.setRGB(0.42, 0.028, 0.026);
+  cloth.side = T.DoubleSide;
+  cloth.normalScale.setScalar(0.7);
+  patch(cloth, 'wool', (s) => {
+    // Worn thread and grime instead of one flat red.
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${NOISE}`)
+      .replace('#include <map_fragment>', '#include <map_fragment>\n{float w=fbm(vMapUv*4.);diffuseColor.rgb*=.5+.9*w;}');
+  });
+  const chest = body.follow('chest'),
+    head = body.follow('head');
+  const hood = drape(cloth, 'hood');
+  head.add(hood);
+  const scarf = drape(cloth, 'scarf');
+  chest.add(scarf);
+  const pins = (i: number, n: number) => {
+    const u = i / (n - 1) - 0.5;
+    return new T.Vector3(u * 0.44, 0.205 - 0.05 * Math.pow(abs2(u) * 2, 2), -0.105 + 0.085 * Math.pow(abs2(u) * 2, 2));
+  };
+  const cape = new Cape(pins, chest, cloth);
+  const world = new T.Group();
+  body.root.add(world);
+  world.add(cape.mesh);
+  // Clasps
+  const brass = surface('iron', 0xffc070, 1);
+  brass.metalness = 1;
+  brass.roughness = 0.28;
+  for (const s of [-1, 1]) {
+    const c = new T.Mesh(new T.TorusGeometry(0.024, 0.0075, 10, 24), brass);
+    c.position.set(s * 0.2, 0.15, 0.065);
+    c.rotation.y = s * 0.7;
+    c.castShadow = true;
+    chest.add(c);
+  }
+  const hand = body.follow('handR');
+  const tool = new T.Group();
+  tool.name = 'Hammer';
+  hand.add(tool);
+  const steel = surface('iron', 0xffffff, 1);
+  steel.vertexColors = true;
+  steel.color.setRGB(2.2, 2.7, 4.2);
+  steel.metalness = 0.85;
+  steel.roughness = 0.34;
+  const h = new Pattern();
+  warhammer(h);
+  h.finish(tool, steel);
+  tool.position.set(0, 0.235, 0.02);
+  tool.scale.setScalar(0.94);
+  let last = 0;
+  const back = new T.Vector3(),
+    at = new T.Vector3();
+  return {
+    root: body.root,
+    body,
+    rig: body.rig,
+    hand,
+    tool,
+    cloth: [cape.mesh, hood, scarf],
+    settle(t: number, wind: number, gustUp = 0) {
+      const dt = max(0, min(0.1, t - last));
+      last = t;
+      body.settle();
+      if (!body.ready) return;
+      body.root.updateMatrixWorld(true);
+      back.set(0, 0, 1).transformDirection(chest.matrixWorld).setY(0).normalize();
+      chest.getWorldPosition(at);
+      cape.step(dt, back, wind, t, body.root.getWorldPosition(new T.Vector3()).y - gustUp, at);
+    },
+  };
+}
+const abs2 = Math.abs;
+const pow2 = (v: number) => v * v;
+export type Smith = ReturnType<typeof makeSmith>;
+
+/** Soft gathered cloth built from closed curves: the raised hood, and the scarf wound under it. */
+function drape(mat: T.Material, kind: 'hood' | 'scarf') {
+  const W = 72,
+    H = kind === 'hood' ? 34 : 26;
+  const pos: number[] = [],
+    uv: number[] = [],
+    idx: number[] = [];
+  const v = new T.Vector3();
+  const hood = (u: number, t: number) => {
+    // u runs around from one edge of the face opening to the other, t from shoulders to crown.
+    const y = lerp(-0.075, 0.262, Math.pow(t, 0.86));
+    const open = lerp(0.62, 0.8, smooth(0, 0.35, t)) * (1 - 0.86 * smooth(0.72, 1, t));
+    const a = open + u * (tau - 2 * open);
+    const crown = Math.sqrt(max(0, 1 - Math.pow(max(0, (t - 0.42) / 0.58), 2.6)));
+    const neck = 1 + 0.32 * smooth(0.24, 0, t);
+    const rx = 0.122 * crown * neck * (1 - 0.1 * sin(PI * smooth(0.02, 0.4, t))),
+      rz = 0.148 * crown * neck;
+    const fold = 0.006 * sin(a * 9 + t * 5) * (1 - t) + 0.004 * sin(a * 17 - t * 9) + 0.0045 * sin(t * 21 + a * 3);
+    const lip = Math.exp(-Math.pow(min(u, 1 - u) * 26, 2));
+    const peak = 0.03 * smooth(0.55, 0.95, t) * max(0, -cos(a));
+    v.set(sin(a) * (rx + fold + 0.008 * lip), y + 0.012 * cos(a) * smooth(0.5, 1, t) + peak, cos(a) * (rz + fold + 0.02 * lip) - 0.012 - peak);
+  };
+  const scarf = (u: number, t: number) => {
+    const a = u * tau;
+    const b = t * tau;
+    // Two loose turns that swell and pinch around the neck.
+    const r = 0.047 * (1 + 0.16 * sin(a * 3 + 1) + 0.09 * sin(a * 7 + b)) * (1 + 0.1 * cos(a));
+    const R = 0.112 + 0.014 * cos(a * 2 + 0.6);
+    const crease = 1 + 0.09 * sin(b * 4 + a * 5) + 0.05 * sin(b * 9 - a * 11);
+    v.set(sin(a) * (R + r * cos(b) * crease), 0.2 - 0.036 * cos(a) + r * 0.92 * sin(b) * crease + 0.012 * sin(a * 2), cos(a) * (R * 1.06 + r * cos(b) * crease) - 0.004);
+  };
+  for (let j = 0; j <= H; j++)
+    for (let i = 0; i <= W; i++) {
+      (kind === 'hood' ? hood : scarf)(i / W, j / H);
+      pos.push(v.x, v.y, v.z);
+      uv.push((i / W) * 0.9, (j / H) * (kind === 'hood' ? 0.5 : 0.3));
+    }
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const k = j * (W + 1) + i;
+      idx.push(k, k + 1, k + W + 1, k + 1, k + W + 2, k + W + 1);
+    }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // The crown gathers to a point; give it an upward normal instead of none.
+  const n = g.attributes.normal;
+  for (let i = 0; i < n.count; i++) if (Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) < 0.5) n.setXYZ(i, 0, 1, 0);
+  const m = new T.Mesh(g, mat);
+  m.castShadow = m.receiveShadow = true;
+  m.frustumCulled = false;
+  return m;
+}
 
 type Foe = {
   root: T.Group;
   animate(t: number, s: { speed: number; gait?: number; pose?: number; glow?: number; raise?: number }): void;
 };
 
-/** Iron Knight: the video's armoured revenant, half as tall again, its breast a furnace. */
-export function makeKnight(): Foe & { chest: T.Mesh; plates: T.Group } {
-  const a = makeThief();
-  a.root.scale.multiplyScalar(1.62);
-  const spine = a.root.getObjectByName('Spine')!;
-  const chest = new T.Mesh(new T.SphereGeometry(0.115, 16, 12), glow(6, 2.2, 0.5));
-  chest.position.set(0, 0.36, 0.15);
-  spine.add(chest);
-  const plates = new T.Group();
-  plates.position.set(0, 0.36, 0.19);
-  spine.add(plates);
-  const S = surface('iron', 0xb9bfc8, 1.4);
-  for (let i = 0; i < 6; i++) {
-    const p = new T.Mesh(new T.CylinderGeometry(0.2, 0.17, 0.11, 6, 1, false, -0.9, 1.8), S);
-    p.position.set((i % 2 ? 1 : -1) * 0.075, 0.1 - Math.floor(i / 2) * 0.1, -0.11);
-    p.castShadow = true;
-    p.userData.home = p.position.clone();
-    plates.add(p);
-  }
+/** The lantern sentry on the first bridge: plate, crossed belts and a long spear. */
+export function makeSentry() {
+  const body = new Body('sentry', 1.98, { turn: PI });
+  const hand = body.follow('handL');
+  let spear: T.Object3D | undefined;
   return {
-    root: a.root,
-    chest,
-    plates,
-    animate(t, s) {
-      a.animate(t, s.speed, s.gait, (s.pose ?? 0) > 0.5, 0, s.raise ?? 0);
-      // `glow` tears the breastplate open.
-      const open = s.glow ?? 0;
-      plates.children.forEach((p, i) => {
-        const h = p.userData.home as T.Vector3;
-        p.position.set(h.x + (i % 2 ? 1 : -1) * open * 0.9, h.y + open * (0.5 + i * 0.12), h.z + open * 0.7);
-        p.rotation.set(open * i, open * 4, 0);
-        p.visible = open < 0.98;
-      });
-      chest.scale.setScalar(open > 0.98 ? 0.001 : 1 + 0.08 * sin(t * 3));
+    root: body.root,
+    hand,
+    animate(t: number, speed: number, gait?: number) {
+      const { rig } = body;
+      rig.animate(t, speed, gait);
+      const [r, l] = rig.sides;
+      // Lantern held out, spear upright.
+      l.arm.rotation.set(-0.55 + 0.04 * sin(t * 1.3), 0, 0.22);
+      l.elbow.rotation.set(-1.05, 0, 0);
+      r.arm.rotation.set(-0.28, 0, -0.3);
+      r.elbow.rotation.set(-1.15, 0, 0.1);
+      body.settle();
+      if (!body.ready) return;
+      spear ??= body.root.getObjectByName('Spear_78');
+      const h = body.slot('handR');
+      if (spear?.parent && h) {
+        const p = h.getWorldPosition(new T.Vector3());
+        spear.position.copy(spear.parent.worldToLocal(p));
+      }
     },
   };
 }
 
-/** Gallium's guardian shares the knight's bones, recast in mercury. */
-export function makeLiquidKnight(): Foe {
-  const a = makeThief();
-  a.root.scale.multiplyScalar(1.25);
-  const mirror = new T.MeshStandardMaterial({ color: 0xdfe9f7, metalness: 1, roughness: 0.07, side: T.DoubleSide, envMapIntensity: 1.7 });
-  const eye = glow(1.8, 3.4, 6);
-  a.root.traverse((o) => {
-    if (o instanceof T.Mesh) o.material = (o.material as T.Material).name === 'Cinders' ? eye : mirror;
+/** Iron Knight, with a furnace where his heart should be. */
+export function makeKnight(): Foe & { chest: T.Mesh } {
+  const body = new Body('knight', 3.05);
+  const front = body.follow('chest');
+  const chest = new T.Mesh(new T.SphereGeometry(0.13, 24, 18), glow(7, 2.4, 0.5));
+  chest.position.set(0, 0.1, 0.27);
+  chest.scale.z = 0.5;
+  front.add(chest);
+  const S = surface('iron', 0xc9d2dc, 1.4);
+  S.metalness = 0.95;
+  S.roughness = 0.3;
+  S.side = T.DoubleSide;
+  const plates = Array.from({ length: 6 }, (_, i) => {
+    const p = new T.Mesh(new T.SphereGeometry(0.34, 16, 10, PI / 2 - 0.62 + (i % 2) * 0.62, 0.6, 1.05 + Math.floor(i / 2) * 0.3, 0.28), S);
+    p.castShadow = true;
+    p.position.set(0, 0.1, 0.0);
+    front.add(p);
+    return p;
   });
-  const pool = new T.Mesh(new T.CircleGeometry(1, 40), mirror);
+  return {
+    root: body.root,
+    chest,
+    animate(t, s) {
+      const { rig } = body;
+      const seat = s.pose ?? 0;
+      rig.animate(t, s.speed, s.gait, false, 0, s.raise ?? 0);
+      if (seat > 0.01) {
+        // Enthroned: hips back, shins down, hands on the knees, head bowed.
+        rig.hips.position.y = lerp(rig.hips.position.y, 0.6, seat);
+        rig.hips.position.z = -0.1 * seat;
+        rig.spine.rotation.x = lerp(rig.spine.rotation.x, 0.12, seat);
+        rig.head.rotation.x = lerp(rig.head.rotation.x, 0.42, seat);
+        for (const { thigh, knee, ankle, arm, elbow, s: k } of rig.sides) {
+          thigh.rotation.x = lerp(thigh.rotation.x, -1.42, seat);
+          thigh.rotation.z = lerp(thigh.rotation.z, k * 0.24, seat);
+          knee.rotation.x = lerp(knee.rotation.x, 1.42, seat);
+          ankle.rotation.x = lerp(ankle.rotation.x, 0, seat);
+          arm.rotation.x = lerp(arm.rotation.x, -0.42, seat);
+          elbow.rotation.x = lerp(elbow.rotation.x, -0.95, seat);
+        }
+      }
+      body.settle();
+      const open = s.glow ?? 0;
+      plates.forEach((p, i) => {
+        p.position.set((i % 2 ? 1 : -1) * open * 1.1, 0.1 + open * (0.9 + i * 0.14), open * 0.9);
+        p.rotation.set(open * i, open * 4, 0);
+        p.visible = open < 0.98;
+      });
+      chest.visible = open > 0.02 && open < 0.98;
+    },
+  };
+}
+
+/** Gallium's guardian: every plate and tendon recast in mercury. */
+export function makeLiquidKnight(): Foe {
+  const metal = mirror();
+  patch(metal, 'flow', (s) => {
+    s.uniforms.uTime = weather.time;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <project_vertex>', 'transformed+=objectNormal*(.55*sin(position.y*.11-uTime*3.)+.35*sin(position.x*.23+uTime*2.3));\n#include <project_vertex>');
+  });
+  const body = new Body('mercury', 2.25, { onReady: (b) => b.meshes.forEach((m) => (m.material = metal)) });
+  const head = body.follow('head');
+  for (const s of [-1, 1]) {
+    const e = new T.Mesh(new T.SphereGeometry(0.022, 10, 8), glow(1.8, 3.6, 7));
+    e.position.set(s * 0.043, 0.12, 0.15);
+    e.scale.set(1.5, 0.5, 0.6);
+    head.add(e);
+  }
+  const pool = new T.Mesh(new T.CircleGeometry(1, 48), mirror());
   pool.rotation.x = -PI / 2;
   pool.position.y = 0.02;
   const wrap = new T.Group();
-  wrap.add(a.root, pool);
-  const base = a.root.scale.clone();
+  wrap.add(body.root, pool);
   return {
     root: wrap,
     animate(t, s) {
-      const m = s.pose ?? 0; // 0 solid, 1 puddle
-      a.animate(t, s.speed, s.gait, false, 0, s.raise ?? 0);
-      a.root.scale.set(base.x * (1 + m * 0.7), base.y * (1 - 0.97 * m), base.z * (1 + m * 0.7));
-      a.root.visible = m < 0.96;
+      const m = s.pose ?? 0;
+      body.rig.animate(t, s.speed, s.gait, false, 0, s.raise ?? 0);
+      body.settle();
+      body.root.scale.set(1 + m * 0.8, 1 - 0.97 * m, 1 + m * 0.8);
+      body.root.visible = m < 0.96;
       pool.scale.set(0.35 + m * (1 + 0.08 * sin(t * 5)), 0.35 + m * (1 + 0.08 * cos(t * 4.3)), 1);
       pool.visible = m > 0.05;
     },
   };
 }
 
-/** The Sky Serpent: a chain of feathered rings following its own path through the air. */
+/** The Sky Serpent: a real dragon in flight, banking along whatever path the wind gives it. */
 export function makeSerpent() {
   const root = new T.Group();
-  const N = 26;
-  const scale = skin({ roughness: 0.42, metalness: 0.15 });
-  const plume = skin({ roughness: 0.8 });
-  const segs: T.Group[] = [];
-  for (let i = 0; i < N; i++) {
-    const g = new T.Group();
-    const k = i / (N - 1);
-    const r = 34 * Math.pow(sin(PI * (0.16 + 0.84 * (1 - k))), 0.7) * (1 - k * 0.55) + 3;
-    const p = new Pattern(),
-      f = new Pattern();
-    if (i === 0) {
-      p.loft(0xe8dcc0, [[-26, 24, 20], [0, 30, 26], [26, 25, 21], [52, 14, 11], [66, 7, 5], [70, 0.4, 0.4]], 16, 0.9);
-      for (const s of [-1, 1]) {
-        p.strip(0xd8b060, [s * 13, 5, 20], [s * 30, -42, 44], 5, 0.4);
-        p.strip(0xd8b060, [s * 6, 16, 22], [s * 11, -24, 46], 3.4, 0.3);
-      }
-    } else p.loft(i % 2 ? 0xdccfb0 : 0xb8a888, [[-20, r * 0.86, r * 0.8], [0, r, r * 0.92], [20, r * 0.86, r * 0.8]], 14);
-    const n = i === 0 ? 0 : 7;
-    for (let j = 0; j < n; j++) {
-      const a = (j / (n - 1) - 0.5) * 2.5;
-      const len = r * (1.15 + 0.4 * cos(a * 2)) * (i === 4 || i === 5 ? 3.4 : i > N - 5 ? 2.6 : 1);
-      f.patch([0x7fb7c8, 0xf0e4c4, 0xd89a5a][(i + j) % 3], 2, 4, (u, v) => {
-        const w = (u - 0.5) * r * 0.62 * sin(PI * min(1, 0.2 + v * 0.8));
-        const R = r * 0.86 + len * v * 0.75;
-        return [sin(a) * R + cos(a) * w, -len * v * 0.8 - 5, cos(a) * R - sin(a) * w + Math.abs(u - 0.5) * 4];
-      }, (_u, v) => 0.6 + 0.5 * v);
-    }
-    // Rings are authored along +Y (nose); lay them so +Z leads.
-    const inner = new T.Group();
-    inner.rotation.x = PI / 2;
-    g.add(inner);
-    p.finish(inner, scale);
-    if (n) f.finish(inner, plume);
-    if (i === 0)
-      for (const s of [-1, 1]) {
-        const e = new T.Mesh(new T.SphereGeometry(0.055, 10, 8), glow(5, 3.4, 1));
-        e.position.set(s * 0.17, 0.15, 0.36);
-        g.add(e);
-      }
-    segs.push(g);
-    root.add(g);
-  }
-  const trail: T.Vector3[] = [];
-  const look = new T.Vector3();
+  const lean = new T.Group();
+  root.add(lean);
+  let mixer: T.AnimationMixer | undefined;
+  void model('dragon').then((g) => {
+    if (!g) return;
+    const m = g.scene;
+    dress(m, (mat) => {
+      mat.roughness = 0.62;
+      mat.side = T.DoubleSide;
+      mat.color.setRGB(1.25, 1.15, 1.05);
+      // Thin wing skin lets the moon and torches through.
+      mat.emissive.set(0x2a0d06);
+      if (mat.map) mat.emissiveMap = mat.map;
+      mat.emissiveIntensity = 0.8;
+    });
+    mixer = new T.AnimationMixer(m);
+    mixer.clipAction(g.animations[0]).play();
+    mixer.setTime(1);
+    lean.add(m);
+    m.updateMatrixWorld(true);
+    const b = new T.Box3().setFromObject(m, true),
+      s = b.getSize(new T.Vector3());
+    const k = 9.5 / max(s.x, s.z);
+    m.scale.multiplyScalar(k);
+    m.position.sub(b.getCenter(new T.Vector3()).multiplyScalar(k));
+  });
+  const was = new T.Vector3(),
+    dir = new T.Vector3(0, 0, 1),
+    v = new T.Vector3();
+  let prev = 0,
+    bank = 0,
+    yaw = 0,
+    pace = 1;
   return {
     root,
-    /** Lead the head to a point; the body remembers where it has been. */
     fly(head: T.Vector3, t: number) {
-      const p = head.clone();
-      p.y += 0.25 * sin(t * 2.4);
-      if (!trail.length || trail[0].distanceTo(p) > 12) {
-        trail.length = 0;
-        for (let i = 0; i < 160; i++) trail.push(p.clone().add(new T.Vector3(i * 0.1, 0.4 * sin(i * 0.2), i * 0.04)));
-      }
-      if (trail[0].distanceTo(p) > 0.1) {
-        trail.unshift(p);
-        trail.length = 160;
-      }
-      let k = 0,
-        left = 0;
-      segs.forEach((g, i) => {
-        if (i) {
-          left = 0.37;
-          while (k < trail.length - 2 && left > 0) left -= trail[k].distanceTo(trail[++k]);
-        }
-        g.position.copy(i ? trail[k] : p);
-        look.copy(i ? segs[i - 1].position : trail[4]);
-        if (i === 0) look.subVectors(p, look).add(p);
-        if (look.distanceToSquared(g.position) > 1e-4) g.lookAt(look);
-        g.rotateZ(0.3 * sin(t * 1.6 - i * 0.35));
-      });
+      const dt = max(0, min(0.1, t - prev));
+      prev = t;
+      v.copy(head).sub(was);
+      const sp = dt ? v.length() / dt : 0;
+      if (sp > 0.4 && sp < 60) dir.lerp(v.normalize(), min(1, dt * 4)).normalize();
+      was.copy(head);
+      const want = Math.atan2(dir.x, dir.z);
+      const turn = Math.atan2(sin(want - yaw), cos(want - yaw));
+      yaw += turn * min(1, dt * 5);
+      bank += (max(-0.7, min(0.7, -turn * 1.6)) - bank) * min(1, dt * 3);
+      root.position.copy(head);
+      root.rotation.set(-Math.asin(max(-0.8, min(0.8, dir.y))) * 0.7, yaw, bank, 'YXZ');
+      pace += ((dir.y > 0.05 ? 1.5 : sp > 4 ? 1.15 : 0.85) - pace) * min(1, dt * 2);
+      mixer?.update(dt * pace * 1.35);
     },
   };
 }
 
-/** Thunder Stag: bronze muscle, branching copper crown, current running between the tines. */
+/** Thunder Stag: a full-grown buck whose crown has turned to living copper. */
 export function makeStag(): Foe & { crown: T.Object3D } {
   const root = new T.Group();
-  root.scale.setScalar(1.35);
-  const hide = surface('iron', 0xffffff, 0.8);
-  hide.vertexColors = true;
-  hide.side = T.DoubleSide;
-  hide.color.setRGB(1.9, 1.5, 1.4);
-  hide.metalness = 0.55;
-  const copper = skin({ metalness: 0.95, roughness: 0.25 });
-  const trunk = joint(root, 'trunk', 0, 118, 0);
-  const body = new Pattern();
-  // Rings stand on +Y; the barrel is laid along +Z by its joint.
-  const barrel = joint(trunk, 'barrel', 0, 0, 0);
-  barrel.rotation.x = PI / 2;
-  body.loft(0x8a6248, [[-74, 3, 5], [-70, 15, 18], [-52, 23, 27, 1], [-20, 22, 27, 4], [14, 23, 30, 3], [40, 24, 33, 0], [58, 17, 25, -6], [68, 8, 12, -10]], 18, 1,
-    ([x, y, z], a) => [x * (1 + 0.04 * sin(a * 3 + y * 0.1)), y, z]);
-  body.finish(barrel, hide);
-  const neck = joint(trunk, 'neck', 0, 12, 54);
-  const np = new Pattern();
-  np.loft(0x7c573f, [[-18, 15, 22, -4], [6, 13, 18, 4], [30, 10, 14, 13], [50, 8.5, 11, 20]], 14);
-  for (let i = 0; i < 16; i++) np.strip(0x4a3428, [((i % 5) - 2) * 4, -6 + i * 3, 16 + i * 0.5], [((i % 5) - 2) * 5, -24 + i * 2.6, 20 + i * 0.7], 3, 0.4, 5);
-  np.finish(neck, hide);
-  const head = joint(neck, 'head', 0, 52, 21);
-  const hp = new Pattern();
-  hp.loft(0x8a6248, [[-8, 7, 7, 0], [2, 9.5, 11, 3], [10, 8, 9, 2], [15, 2, 2, 0]], 14);
-  hp.strip(0x7c573f, [0, 0, 8], [0, -10, 31], 7.6, 4.4, 12);
-  hp.strip(0x2a201c, [0, -10, 30], [0, -11.5, 35], 4.5, 3);
-  for (const s of [-1, 1]) hp.strip(0x7c573f, [s * 8, 9, -1], [s * 23, 14, -5], 3.6, 0.5);
-  hp.finish(head, hide);
+  const bone = (parent: T.Object3D, x: number, y: number, z: number) => {
+    const b = new T.Bone();
+    b.position.set(x, y, z);
+    parent.add(b);
+    return b;
+  };
   const crown = new T.Group();
-  head.add(crown);
-  const ap = new Pattern();
-  for (const s of [-1, 1]) {
-    const pts: [number, number, number][] = [[4, 12, -1], [13, 27, -8], [26, 45, -11], [33, 66, -4], [31, 88, 6]];
-    for (let i = 1; i < pts.length; i++) {
-      const [a, b] = [pts[i - 1], pts[i]];
-      ap.strip(0xd98a5a, [a[0] * s, a[1], a[2]], [b[0] * s, b[1], b[2]], 3.3 - i * 0.45, 2.85 - i * 0.5, 8);
-      ap.strip(0xeaa878, [b[0] * s, b[1], b[2]], [(b[0] + 12 - i * 5) * s, b[1] + 22, b[2] + 16], 2.4 - i * 0.3, 0.3, 7);
-      if (i < 4) ap.strip(0xeaa878, [b[0] * s, b[1], b[2]], [(b[0] + 17) * s, b[1] + 13, b[2] - 8], 2.1 - i * 0.3, 0.3, 7);
-    }
-  }
-  ap.finish(crown as T.Group, copper);
-  for (const s of [-1, 1]) {
-    const e = new T.Mesh(new T.SphereGeometry(0.022, 10, 8), glow(1.2, 6, 4));
-    e.position.set(s * 0.085, 0.055, 0.1);
-    head.add(e);
-  }
-  const arcs = Array.from({ length: 5 }, () => {
+  type Leg = { up: T.Bone; lo: T.Bone; foot: T.Bone; s: number; f: number };
+  let legs: Leg[] = [];
+  let trunk: T.Bone, neck: T.Bone, head: T.Bone;
+  let high = 1;
+  let ready = false;
+  const arcs = Array.from({ length: 6 }, () => {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.BufferAttribute(new Float32Array(12 * 3), 3));
+    g.setAttribute('position', new T.BufferAttribute(new Float32Array(14 * 3), 3));
     const l = new T.Line(g, new T.LineBasicMaterial({ color: new T.Color(1.6, 6, 4.5), transparent: true, blending: T.AdditiveBlending }));
     l.frustumCulled = false;
     crown.add(l);
     return l;
   });
-  const legs = ([[-1, 1], [1, 1], [-1, -1], [1, -1]] as const).map(([s, f]) => {
-    const up = joint(trunk, 'leg', s * 13, -8, f * 45 + (f < 0 ? -6 : 0)),
-      lo = joint(up, 'shin', 0, -52, 0);
-    const a = new Pattern(),
-      b = new Pattern();
-    a.loft(0x7c573f, [[-54, 5, 6], [-28, 7, 9, f < 0 ? -3 : 1], [0, 11, 15], [16, 6, 9]], 12);
-    b.loft(0x5f4434, [[-52, 4.6, 5.4, 1], [-46, 3.6, 4.2], [-24, 3.2, 3.8], [0, 5, 5.6], [5, 2, 2]], 10);
-    b.loft(0x1d1715, [[-58, 5.6, 6.8, 2], [-51, 4.6, 5.2, 1]], 10);
-    a.finish(up, hide);
-    b.finish(lo, hide);
-    return { up, lo, s, f };
+  void model('stag').then((g) => {
+    if (!g) return;
+    let src: T.Mesh | undefined;
+    g.scene.updateMatrixWorld(true);
+    g.scene.traverse((o) => {
+      if (o instanceof T.Mesh) src ??= o;
+    });
+    if (!src) return;
+    const geo = src.geometry.clone() as T.BufferGeometry;
+    const p0 = geo.attributes.position,
+      v = new T.Vector3(),
+      P = new Float32Array(p0.count * 3);
+    const nm = new T.Matrix3().getNormalMatrix(src.matrixWorld),
+      N = new Float32Array(p0.count * 3);
+    for (let i = 0; i < p0.count; i++) {
+      v.fromBufferAttribute(p0, i).applyMatrix4(src.matrixWorld).toArray(P, i * 3);
+      v.fromBufferAttribute(geo.attributes.normal, i).applyMatrix3(nm).normalize().toArray(N, i * 3);
+    }
+    geo.setAttribute('position', new T.BufferAttribute(P, 3));
+    geo.setAttribute('normal', new T.BufferAttribute(N, 3));
+    geo.computeBoundingBox();
+    const box = geo.boundingBox!,
+      size = box.getSize(new T.Vector3());
+    const k = 2.75 / size.y;
+    geo.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2).scale(k, k, k);
+    const hgt = 2.75,
+      len = size.z * k;
+    high = hgt * 0.42;
+    // Where the anatomy is, as fractions of this animal: shoulder height .56, antlers above .72.
+    const Z = (f: number) => (f - 0.5) * len,
+      Y = (f: number) => f * hgt;
+    const hips = bone(new T.Group(), 0, 0, 0);
+    trunk = bone(hips, 0, Y(0.44), Z(0.42));
+    neck = bone(trunk, 0, Y(0.08), Z(0.76) - Z(0.42));
+    head = bone(neck, 0, Y(0.16), Z(0.86) - Z(0.76));
+    legs = ([[-1, 1], [1, 1], [-1, -1], [1, -1]] as const).map(([s, f]) => {
+      const z = f > 0 ? Z(0.68) : Z(0.13);
+      const up = bone(trunk, s * size.x * k * 0.17, Y(f > 0 ? -0.08 : -0.06), z - Z(0.42));
+      const lo = bone(up, 0, Y(f > 0 ? -0.17 : -0.18), f > 0 ? 0 : -len * 0.035);
+      const foot = bone(lo, 0, Y(-0.15), f > 0 ? 0 : len * 0.012);
+      return { up, lo, foot, s, f };
+    });
+    const all = [hips, trunk, neck, head, ...legs.flatMap((l) => [l.up, l.lo, l.foot])];
+    hips.updateMatrixWorld(true);
+    const place = all.map((b) => b.getWorldPosition(new T.Vector3()));
+    const at = geo.attributes.position,
+      si = new Uint16Array(at.count * 4),
+      sw = new Float32Array(at.count * 4);
+    const metal = new Float32Array(at.count);
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i);
+      const yf = v.y / hgt,
+        zf = v.z / len + 0.5;
+      const w = new Map<number, number>();
+      const headK = smooth(0.5, 0.62, yf) * smooth(0.7, 0.8, zf),
+        neckK = smooth(0.62, 0.8, zf) * smooth(0.36, 0.5, yf);
+      const low = smooth(0.42, 0.3, yf);
+      if (low > 0) {
+        const n = (zf > 0.42 ? 0 : 2) + (v.x > 0 ? 1 : 0),
+          l = 4 + n * 3;
+        const knee = place[l + 1].y / hgt,
+          fet = place[l + 2].y / hgt;
+        const a = smooth(knee + 0.03, knee - 0.03, yf),
+          b = smooth(fet + 0.015, fet - 0.015, yf);
+        w.set(1, 1 - low);
+        w.set(l, low * (1 - a));
+        w.set(l + 1, low * a * (1 - b));
+        w.set(l + 2, low * a * b);
+      } else {
+        w.set(3, headK);
+        w.set(2, (1 - headK) * neckK);
+        w.set(1, (1 - headK) * (1 - neckK));
+      }
+      [...w].sort((a, b) => b[1] - a[1]).slice(0, 4).forEach(([b, q], n) => {
+        si[i * 4 + n] = b;
+        sw[i * 4 + n] = q;
+      });
+      metal[i] = smooth(0.735, 0.765, yf) * (1 - smooth(0.05, 0.03, abs2(v.x)) * 0);
+    }
+    geo.setAttribute('skinIndex', new T.BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new T.BufferAttribute(sw, 4));
+    geo.setAttribute('aMetal', new T.BufferAttribute(metal, 1));
+    const mat = (src.material as T.MeshStandardMaterial).clone();
+    mat.color.setRGB(0.6, 0.48, 0.42);
+    mat.roughness = 0.78;
+    patch(mat, 'crown', (s) => {
+      s.uniforms.uTime = weather.time;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aMetal; varying float vMetal; varying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMetal=aMetal; vRest=position;');
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying float vMetal; varying vec3 vRest; uniform float uTime; ${NOISE}`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float verd=smoothstep(.45,.7,fbm(vRest.xy*9.+vRest.z*5.));
+          diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.95,.42,.2),vec3(.16,.5,.4),verd*.7),vMetal);`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,mix(.2,.6,verd),vMetal);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(0.,1.-.6*verd,vMetal);')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          {float vein=pow(1.-abs(fbm(vRest.zy*7.+vec2(uTime*.25,0.))-.5)*2.,14.); totalEmissiveRadiance+=vec3(.12,1.,.7)*vein*(.35+1.8*vMetal)*(.6+.4*sin(uTime*7.));}`);
+    });
+    const mesh = new T.SkinnedMesh(geo, mat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.add(hips);
+    mesh.bind(new T.Skeleton(all));
+    head.add(crown);
+    crown.position.set(0, hgt * 0.86 - place[3].y, len * 0.02);
+    for (const s of [-1, 1]) {
+      const e = new T.Mesh(new T.SphereGeometry(0.026, 12, 10), glow(1.4, 7, 5));
+      e.position.set(s * 0.098, hgt * 0.662 - place[3].y, Z(0.885) - place[3].z);
+      head.add(e);
+    }
+    root.add(mesh);
+    ready = true;
   });
   return {
     root,
     crown,
     animate(t, st) {
+      if (!ready) return;
       const run = min(1, st.speed / 4),
         g = (st.gait ?? t * 0.5) * PI,
         kneel = st.pose ?? 0;
-      trunk.position.y = 1.18 - kneel * 0.52 + run * 0.09 * sin(g * 2);
-      trunk.rotation.x = run * 0.1 * sin(g * 2 + 0.7) + kneel * 0.16;
-      neck.rotation.x = 0.1 * sin(t * 0.8) * (1 - run) + run * (0.35 + 0.12 * sin(g * 2)) + kneel * 0.85;
-      head.rotation.x = -run * 0.15 - kneel * 0.3;
-      head.rotation.y = 0.25 * sin(t * 0.5) * (1 - run);
-      for (const { up, lo, s, f } of legs) {
+      const rest = high * (0.44 / 0.42);
+      trunk.position.y = rest * (1 - kneel * 0.42) + run * 0.11 * sin(g * 2) + 0.006 * sin(t * 1.9);
+      trunk.rotation.x = run * 0.11 * sin(g * 2 + 0.7) + kneel * 0.14;
+      neck.rotation.x = 0.06 * sin(t * 0.8) * (1 - run) + run * (0.3 + 0.12 * sin(g * 2)) + kneel * 0.75;
+      neck.rotation.y = 0.16 * sin(t * 0.37) * (1 - run);
+      head.rotation.x = 0.05 * sin(t * 0.63) - run * 0.15 - kneel * 0.3;
+      head.rotation.y = 0.28 * sin(t * 0.5) * (1 - run);
+      for (const { up, lo, foot, s, f } of legs) {
         const ph = g + (s > 0 ? 0.6 : 0) + (f > 0 ? 0 : PI * 0.9);
-        up.rotation.x = -run * 0.85 * sin(ph) - kneel * (f > 0 ? 1.15 : 0.9);
-        lo.rotation.x = run * max(0, cos(ph)) * 1.25 + kneel * 2.05;
+        up.rotation.x = -run * 0.8 * sin(ph) - kneel * (f > 0 ? 1.1 : 0.85);
+        lo.rotation.x = run * max(0, cos(ph)) * 1.2 * (f > 0 ? 1 : 0.8) + kneel * 1.95;
+        foot.rotation.x = -run * 0.4 * sin(ph) - kneel * 0.5;
       }
       const power = st.glow ?? 1;
       arcs.forEach((l, i) => {
         l.visible = power > 0.05 && Math.random() < 0.6 * power + 0.1;
         const p = l.geometry.attributes.position;
-        for (let j = 0; j < 12; j++) {
-          const k = j / 11,
-            w = sin(k * PI) * 0.1;
-          p.setXYZ(j, (k - 0.5) * (0.5 + i * 0.06) + (Math.random() - 0.5) * w, 0.45 + i * 0.12 + (Math.random() - 0.5) * w * 2.4, -0.05 + (Math.random() - 0.5) * w);
+        for (let j = 0; j < 14; j++) {
+          const k = j / 13,
+            w = sin(k * PI) * 0.16;
+          p.setXYZ(j, (k - 0.5) * (0.42 + i * 0.09) + (Math.random() - 0.5) * w, -0.12 + i * 0.1 + (Math.random() - 0.5) * w * 2, (Math.random() - 0.5) * w);
         }
         p.needsUpdate = true;
       });
@@ -390,122 +736,242 @@ export function makeStag(): Foe & { crown: T.Object3D } {
   };
 }
 
-/** The Blind Queen: a veiled, eyeless face between wings that listen for light. */
+/** The Blind Queen: a goddess carved without sight, broken off her plinth, on a raven's wings. */
 export function makeQueen(): Foe {
   const root = new T.Group();
-  const body = joint(root, 'body', 0, 150, 0);
-  const pale = skin({ roughness: 0.5, metalness: 0.1 }),
-    feather = skin({ roughness: 0.85 });
-  const p = new Pattern();
-  p.loft(0x2a1c2c, [[-150, 60, 44], [-140, 54, 40], [-90, 32, 26], [-30, 17, 14], [0, 15, 11], [22, 19, 13], [40, 22, 12], [48, 8, 7], [62, 5.5, 5.5]], 34, 1, ([x, y, z], a, v) => {
-    const k = 1 + (1 - v) * 0.16 * sin(a * 9);
-    return [x * k, y + (1 - v) * (1 - v) * 9 * sin(a * 5), z * k];
-  });
-  for (let i = 0; i < 6; i++) p.strip(0xa07038, [0, 6 + i * 7, 12.4 + sin(i) * 0.4], [(i % 2 ? 1 : -1) * 15, 13 + i * 6, 8], 0.8, 0.4, 5);
-  p.finish(body, feather);
-  const head = joint(body, 'head', 0, 66, 2);
-  const h = new Pattern();
-  h.loft(0xcdbcc4, [[-4, 3, 4, 3], [2, 6, 7, 3], [9, 8.4, 9, 2], [18, 8.8, 9.8, 0], [25, 5.5, 7, -1], [28, 0.5, 0.5, -1]], 18);
-  h.strip(0xc7b4bd, [0, 14, 10.6], [0, 7.4, 13], 1, 1.4, 6);
-  h.strip(0x5c1a24, [-2.7, 3.6, 10.4], [2.7, 3.6, 10.4], 0.65);
-  // Gold blindfold and a burst of antler-thin rays.
-  h.loft(0xb8863e, [[11.4, 9.1, 10, 1.8], [12, 9.6, 10.7, 1.8], [16.4, 9.8, 10.9, 1.2], [17, 9.2, 10.1, 1.1]], 20);
-  for (let i = 0; i < 13; i++) {
-    const a = (i / 12 - 0.5) * 2.7;
-    h.strip(0xc9974a, [sin(a) * 9, 20 + cos(a) * 4, -3], [sin(a) * 33, 24 + cos(a) * 31, -9], 0.9, 0.12, 5);
-  }
-  h.finish(head, pale);
-  const r = rng(4);
-  const wings = ([[-1, 1], [1, 1], [-1, 0.72], [1, 0.72]] as const).map(([s, k], w) => {
-    const root2 = joint(body, 'wing', s * 11, w < 2 ? 38 : 24, -10),
-      tip = joint(root2, 'tip', s * 82 * k, 26 * k, -4);
-    const a = new Pattern(),
-      b = new Pattern();
-    a.strip(0x3a2734, [0, 0, 0], [s * 82 * k, 26 * k, -4], 5 * k, 3.4 * k);
-    b.strip(0x3a2734, [0, 0, 0], [s * 92 * k, -8 * k, -6], 3.4 * k, 1 * k);
-    const row = (q: Pattern, n: number, x0: number, x1: number, y0: number, y1: number, len: (t: number) => number, fan: (t: number) => number) => {
-      for (let i = 0; i < n; i++) {
-        const t = i / (n - 1),
-          L = len(t) * k,
-          ang = fan(t);
-        const bx = s * (x0 + (x1 - x0) * t) * k,
-          by = (y0 + (y1 - y0) * t) * k;
-        q.patch([0x382632, 0x4a2c34, 0x2c1f2c][Math.floor(r() * 3)], 2, 5, (u, v) => {
-          const wv = (u - 0.5) * 13 * k * sin(PI * min(1, 0.3 + v * 0.66));
-          return [bx + s * sin(ang) * L * v + cos(ang) * wv, by - cos(ang) * L * v + s * sin(ang) * wv, -4 - 9 * v * v - Math.abs(u - 0.5) * 2 - i * 0.16];
-        }, (u, v) => (Math.abs(u - 0.5) < 0.1 ? 1.5 : 0.8) * (0.65 + 0.8 * v));
+  const body = new T.Group();
+  root.add(body);
+  const wings: { g: T.Group; s: number }[] = [];
+  void model('queen').then((g) => {
+    if (!g) return;
+    const m = g.scene;
+    dress(m, (mat, mesh) => {
+      // Lose the plinth, keep the statue.
+      m.updateMatrixWorld(true);
+      const geo = mesh.geometry,
+        p = geo.attributes.position,
+        ix = geo.index!,
+        v = new T.Vector3();
+      const ys = Array.from({ length: p.count }, (_, i) => v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld).y);
+      const lo = min(...ys),
+        hi = max(...ys),
+        cut = lo + (hi - lo) * 0.205;
+      const keep: number[] = [];
+      for (let i = 0; i < ix.count; i += 3) {
+        const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)];
+        if (t.every((q) => ys[q] > cut)) keep.push(...t);
       }
-    };
-    row(a, 11, 4, 82, 0, 26, (t) => 62 + 30 * t, (t) => 0.05 + 0.18 * t);
-    row(b, 13, 0, 92, 0, -8, (t) => 96 - 30 * t * t, (t) => 0.22 + 1.15 * t);
-    a.finish(root2, feather);
-    b.finish(tip, feather);
-    return { root2, tip, s, w };
+      geo.setIndex(keep);
+      mat.roughness = 0.5;
+      mat.metalness = 0;
+      mat.color.setRGB(0.62, 0.58, 0.64);
+      const base = { uCut: { value: cut }, uTop: { value: hi } };
+      patch(mat, 'cracks', (s) => {
+        s.uniforms.uTime = weather.time;
+        Object.assign(s.uniforms, base);
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz-vec3(modelMatrix[3]);');
+        s.fragmentShader = s.fragmentShader
+          .replace('#include <common>', `#include <common>\nvarying vec3 vW; uniform float uTime; ${NOISE}`)
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            vec2 cp=vec2(atan(vW.x,vW.z)*1.3,vW.y); float c1=abs(fbm(cp*2.3)-.5),c2=abs(fbm(cp*5.1+7.)-.5);
+            float crack=smoothstep(.022,.0,c1)+.6*smoothstep(.016,.0,c2)*smoothstep(.45,.6,fbm(cp*1.1+3.));
+            diffuseColor.rgb*=1.-.75*min(1.,crack); diffuseColor.rgb*=.55+.75*fbm(cp*3.);`)
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            totalEmissiveRadiance+=vec3(3.4,.42,.2)*min(1.,crack)*(.45+.4*sin(uTime*1.7+vW.y*3.));`);
+      });
+    });
+    const b = new T.Box3().setFromObject(m, true);
+    const k = 2.85 / ((b.max.y - b.min.y) * 0.795);
+    m.scale.multiplyScalar(k);
+    m.position.set(-((b.min.x + b.max.x) / 2) * k, -(b.min.y + (b.max.y - b.min.y) * 0.205) * k, -((b.min.z + b.max.z) / 2) * k);
+    body.add(m);
   });
+  // Blindfold and a crown of gilt rays.
+  const gold = surface('iron', 0xffc070, 1);
+  gold.metalness = 1;
+  gold.roughness = 0.25;
+  const halo = new T.Group();
+  halo.position.set(0.03, 2.66, -0.06);
+  body.add(halo);
+  for (let i = 0; i < 17; i++) {
+    const a = (i / 16 - 0.5) * 3.3,
+      L = i % 2 ? 0.3 : 0.52;
+    const ray = new T.Mesh(new T.ConeGeometry(0.014, L, 6), gold);
+    ray.position.set(sin(a) * (0.25 + L / 2), cos(a) * (0.25 + L / 2), 0);
+    ray.rotation.z = -a;
+    ray.castShadow = true;
+    halo.add(ray);
+  }
+  const ring = new T.Mesh(new T.TorusGeometry(0.25, 0.014, 8, 48), gold);
+  halo.add(ring);
+  void model('wings').then((g) => {
+    if (!g) return;
+    g.scene.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(g.scene, true),
+      size = box.getSize(new T.Vector3()),
+      mid = box.getCenter(new T.Vector3());
+    const k = 4.4 / size.x;
+    for (const s of [-1, 1]) {
+      const hinge = new T.Group();
+      hinge.position.set(s * 0.1, 1.98, -0.24);
+      body.add(hinge);
+      wings.push({ g: hinge, s });
+      g.scene.traverse((o) => {
+        if (!(o instanceof T.Mesh)) return;
+        const geo = o.geometry.clone() as T.BufferGeometry;
+        geo.applyMatrix4(o.matrixWorld);
+        const p = geo.attributes.position,
+          ix = geo.index!,
+          keep: number[] = [];
+        for (let i = 0; i < ix.count; i += 3) if (Math.sign(p.getX(ix.getX(i)) - mid.x) === s) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+        geo.setIndex(keep);
+        geo.translate(-mid.x - (s * size.x) * 0.03, -(box.min.y + size.y * 0.78), -mid.z).scale(k, k, k);
+        const mat = (o.material as T.MeshStandardMaterial).clone();
+        mat.color.setRGB(0.075, 0.06, 0.085);
+        mat.roughness = 0.42;
+        mat.side = T.DoubleSide;
+        patch(mat, 'beat', (sh) => {
+          sh.uniforms.uTime = weather.time;
+          sh.uniforms.uBeat = beat;
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime,uBeat;').replace('#include <begin_vertex>', `#include <begin_vertex>
+            {float d=length(position.xy);transformed.z-=d*d*.11*uBeat+.02*d*sin(uTime*3.+position.y*4.);transformed.y+=d*d*.05*uBeat;}`);
+        });
+        const w = new T.Mesh(mergeVertices(geo), mat);
+        w.castShadow = w.receiveShadow = true;
+        w.frustumCulled = false;
+        hinge.add(w);
+      });
+    }
+  });
+  const beat = { value: 0 };
   return {
     root,
     animate(t, st) {
       const open = st.pose ?? 0.4,
-        beat = sin(t * (2 + st.speed * 0.8));
-      body.position.y = 1.5 + 0.16 * sin(t * 1.4) + (st.raise ?? 0);
-      body.rotation.x = min(0.55, st.speed * 0.07);
-      head.rotation.set(0.12 * sin(t * 0.7) - body.rotation.x * 0.7, 0.45 * sin(t * 0.55), 0.14 * sin(t * 0.9));
-      for (const { root2, tip, s, w } of wings) {
-        const lag = w < 2 ? 0 : 0.5;
-        root2.rotation.set(0, s * (0.95 - 0.8 * open), s * (0.12 + 0.34 * sin(t * (2 + st.speed * 0.8) - lag) * (0.35 + open) - (1 - open) * 0.9), 'YXZ');
-        tip.rotation.set(0, s * (1.15 - 1.05 * open), s * (0.22 * beat * open + 0.18));
-      }
+        rate = 1.5 + st.speed * 0.75,
+        b = sin(t * rate);
+      beat.value = b * (0.35 + open);
+      body.position.y = 0.42 + 0.14 * sin(t * 1.3) + 0.1 * b * open + (st.raise ?? 0);
+      body.rotation.x = min(0.5, st.speed * 0.07);
+      body.rotation.z = 0.03 * sin(t * 0.7);
+      halo.rotation.z = 0.05 * sin(t * 0.6);
+      for (const { g, s } of wings) g.rotation.set(0.1 * b, s * (0.75 - 0.72 * open) + s * 0.28 * b * (0.3 + open), s * (0.16 * b * open - 0.1 * (1 - open)), 'YXZ');
     },
   };
 }
 
-/** The Hollow King wears whichever element he has left. */
+/** The Hollow King: horned gilt helm, engraved plate, and whichever element he has left. */
 export function makeKing() {
-  const a = makeThief();
-  a.root.scale.multiplyScalar(2.35);
-  const root = new T.Group();
-  root.add(a.root);
-  const head = a.root.getObjectByName('Head')!,
-    spine = a.root.getObjectByName('Spine')!,
-    hand = a.root.getObjectByName('Elbow 1')!;
-  const c = new Pattern();
-  for (let i = 0; i < 11; i++) {
-    const t = (i / 11) * tau;
-    c.strip(0x9a8a6a, [sin(t) * 10.5, 19, cos(t) * 11.5], [sin(t) * (13 + (i % 2) * 4), 36 + (i % 2) * 12 + (cos(t) < 0 ? 6 : 0), cos(t) * (14 + (i % 2) * 3)], 1.9, 0.2, 5);
-  }
-  c.loft(0x9a8a6a, [[17, 10.6, 11.8], [18, 11.4, 12.6], [21, 11.4, 12.6], [22, 10.6, 11.8]], 18);
-  const crownMat = skin({ metalness: 0.9, roughness: 0.3 });
-  c.finish(head as T.Group, crownMat);
-  const w = new Pattern();
-  w.strip(0x3c3230, [0, -31, 18], [0, -31, -14], 1.7, 1.7, 8);
-  w.strip(0x8a7a5a, [-15, -31, -14], [15, -31, -14], 2.3, 2.3, 8);
-  w.patch(0x767d88, 2, 8, (u, v) => {
-    const k = (u - 0.5) * 2;
-    return [k * (6.5 - v * 3.4) * (v > 0.97 ? 0.1 : 1) + (v * 8 % 1 > 0.5 ? k * 0.7 : 0), -31 + (1 - Math.abs(k)) * 1.7, -15 - v * 108];
+  const olds = new Map<T.Mesh, T.Material>();
+  const body = new Body('king', 4.35, {
+    onReady(b) {
+      b.meshes.forEach((m) => {
+        const mat = m.material as T.MeshStandardMaterial;
+        mat.color.setRGB(0.62, 0.6, 0.66);
+        olds.set(m, mat);
+      });
+      form = -1;
+    },
   });
-  w.finish(hand as T.Group, skin({ metalness: 0.9, roughness: 0.28 }));
-  // The heart made of stolen shadows.
+  const root = body.root;
+  const hand = body.follow('handR'),
+    head = body.follow('head'),
+    chest = body.follow('chest');
+  // He has no face of his own. He wears a ram's.
+  const face = new T.Group();
+  head.add(face);
+  void model('ram').then((g) => {
+    if (!g) return;
+    dress(g.scene, bone);
+    const skull = mount(g.scene, 2.35);
+    face.add(skull);
+  });
+  face.position.set(0, 0.2, 0.26);
+  face.rotation.x = 0.42;
+  const eyes = [-1, 1].map((s) => {
+    const e = new T.Mesh(new T.SphereGeometry(0.042, 16, 12), glow(9, 1.5, 0.4));
+    e.position.set(s * 0.178, 0.045, 0.02);
+    face.add(e);
+    return e;
+  });
+  // Greatsword, notched by everything he has taken.
+  const sword = new T.Group();
+  hand.add(sword);
+  sword.scale.setScalar(2.3);
+  sword.position.y = 0.55;
+  const w = new Pattern();
+  w.strip(0x3c3230, [0, -31, 18], [0, -31, -14], 1.7, 1.7, 14);
+  w.strip(0x8a7a5a, [-15, -31, -14], [15, -31, -14], 2.3, 2.3, 12);
+  w.patch(0x767d88, 6, 40, (u, v) => {
+    const k = (u - 0.5) * 2,
+      notch = 0.35 * max(0, sin(v * 43)) * max(0, sin(v * 17 + 1));
+    return [k * (6.5 - v * 3.4 - notch * 1.6) * (v > 0.95 ? (1 - v) * 20 : 1), -31 + (1 - abs2(k)) * 1.5, -15 - v * 108];
+  });
+  w.patch(0x5d636e, 6, 40, (u, v) => {
+    const k = (0.5 - u) * 2,
+      notch = 0.35 * max(0, sin(v * 43)) * max(0, sin(v * 17 + 1));
+    return [k * (6.5 - v * 3.4 - notch * 1.6) * (v > 0.95 ? (1 - v) * 20 : 1), -31 - (1 - abs2(k)) * 1.5, -15 - v * 108];
+  });
+  w.finish(sword, skin({ metalness: 0.95, roughness: 0.26 }));
   const heart = new T.Group();
-  heart.position.set(0, 0.34, 0.12);
-  spine.add(heart);
-  const hm = glow(1.8, 0.35, 2.6);
-  const lumps = Array.from({ length: 9 }, (_, i) => {
-    const m = new T.Mesh(new T.IcosahedronGeometry(0.05 + (i % 3) * 0.016, 1), hm);
+  heart.position.set(0, 0.18, 0.42);
+  chest.add(heart);
+  const hm = new T.MeshStandardMaterial({ color: 0x1a0a24, emissive: 0x9a35e0, emissiveIntensity: 2.4, roughness: 0.3 });
+  const lumps = Array.from({ length: 13 }, (_, i) => {
+    const m = new T.Mesh(new T.IcosahedronGeometry(0.1 + (i % 4) * 0.022, 3), hm);
     heart.add(m);
     return m;
   });
-  const parts: { mesh: T.Mesh; old: T.Material }[] = [];
-  a.root.traverse((o) => {
-    if (o instanceof T.Mesh && o.material !== hm) parts.push({ mesh: o, old: o.material as T.Material });
+  // Torn black mantle, big enough to darken a doorway.
+  const rag = surface('cloth', 0x0c0a10, 2);
+  rag.side = T.DoubleSide;
+  patch(rag, 'torn', (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${NOISE}`).replace('#include <map_fragment>', '#include <map_fragment>\nif(fbm(vMapUv*vec2(7.,2.3))<.62-vMapUv.y*.32)discard;');
   });
-  const mats = [
+  const mantle = new Cape(
+    (i, n) => {
+      const u = i / (n - 1) - 0.5;
+      return new T.Vector3(u * 1.25, 0.52 - 0.12 * pow2(u * 2), -0.26 + 0.2 * pow2(u * 2));
+    },
+    chest,
+    rag,
+    15,
+    17,
+    (t) => 1.35 + 1.1 * t,
+    3.1,
+  );
+  const air = new T.Group();
+  root.add(air);
+  air.add(mantle.mesh);
+  let was = 0;
+  const back = new T.Vector3(),
+    mid = new T.Vector3();
+  const swap = [
     null,
-    new T.MeshStandardMaterial({ color: 0xffe9bc, roughness: 0.4, transparent: true, opacity: 0.62, emissive: 0x6a4a1c, side: T.DoubleSide }),
-    new T.MeshStandardMaterial({ color: 0xd07a4a, metalness: 1, roughness: 0.26, emissive: 0x0c3a2a, side: T.DoubleSide }),
-    new T.MeshStandardMaterial({ color: 0xe2ecfb, metalness: 1, roughness: 0.05, side: T.DoubleSide, envMapIntensity: 1.7 }),
-    new T.MeshStandardMaterial({ color: 0x08060c, roughness: 1, transparent: true, opacity: 0.16, emissive: 0x14040a, side: T.DoubleSide, depthWrite: false }),
-    new T.MeshStandardMaterial({ color: 0x241a26, roughness: 0.9, emissive: 0x120614, side: T.DoubleSide }),
+    new T.MeshStandardMaterial({ color: 0xffe9bc, roughness: 0.35, transparent: true, opacity: 0.6, emissive: 0x7a551f, side: T.DoubleSide }),
+    new T.MeshStandardMaterial({ color: 0xd07a4a, metalness: 1, roughness: 0.24, emissive: 0x0c3a2a, side: T.DoubleSide }),
+    mirror(),
+    new T.MeshStandardMaterial({ color: 0x08060c, roughness: 1, transparent: true, opacity: 0.14, emissive: 0x14040a, side: T.DoubleSide, depthWrite: false }),
+    null,
   ];
+  // Keep the engraving visible in every metal.
+  const cast = new Map<string, T.Material>();
+  const dressed = (i: number, m: T.Mesh) => {
+    const old = olds.get(m) as T.MeshStandardMaterial;
+    if (i === 0) return old;
+    const key = i + old.uuid;
+    let v = cast.get(key);
+    if (!v) {
+      if (i === 5) v = shade(old, new T.Color(0x9a4aff).multiplyScalar(0.8), 0.9, 0.34);
+      else {
+        const s = swap[i]!.clone();
+        s.normalMap = old.normalMap;
+        v = s;
+      }
+      cast.set(key, v);
+    }
+    return v;
+  };
   let form = -1;
   return {
     root,
@@ -513,103 +979,108 @@ export function makeKing() {
     /** 0 iron, 1 helium, 2 copper, 3 gallium, 4 unseen shadow, 5 broken. */
     form(i: number, revealed: boolean) {
       const k = i * 2 + Number(revealed);
-      if (k === form) return;
+      if (k === form || !body.ready) return;
       form = k;
-      for (const { mesh, old } of parts) {
-        const eye = old.name === 'Cinders';
-        mesh.material = eye || !mats[i] ? old : mats[i]!;
-        mesh.castShadow = i !== 4 || revealed;
+      for (const m of body.meshes) {
+        const v = dressed(i, m) as T.MeshStandardMaterial;
+        m.material = v;
+        m.castShadow = i !== 4 || revealed;
+        if (i === 4) {
+          v.opacity = revealed ? 0.95 : 0.13;
+          v.emissive.setRGB(revealed ? 0.8 : 0.05, revealed ? 0.07 : 0.01, 0.03);
+        }
       }
-      mats[4]!.opacity = revealed ? 0.95 : 0.14;
-      mats[4]!.emissive.setRGB(revealed ? 0.7 : 0.06, revealed ? 0.05 : 0.01, 0.03);
+      sword.visible = mantle.mesh.visible = face.visible = i !== 4 || revealed;
+      for (const e of eyes) e.visible = true;
     },
     animate(t: number, s: { speed: number; gait: number; raise: number; kneel: number; lift: number; open: number }) {
-      a.animate(t, s.speed, s.gait, s.kneel > 0.5, 0, s.raise);
+      const { rig } = body;
+      rig.animate(t, s.speed, s.gait, false, 0, s.raise * 0.5);
       root.position.y += s.lift;
-      const arm = a.root.getObjectByName('Shoulder 1')!;
-      arm.rotation.x -= s.raise * 1.9;
+      const [r] = rig.sides;
+      r.arm.rotation.x -= s.raise * 2.1;
+      r.elbow.rotation.x -= 0.25;
+      rig.spine.rotation.x -= s.raise * 0.28;
+      if (s.kneel > 0) {
+        rig.hips.position.y = lerp(rig.hips.position.y, 0.5, s.kneel);
+        const [a, b] = rig.sides;
+        a.thigh.rotation.x = -0.1;
+        a.knee.rotation.x = 1.62;
+        a.ankle.rotation.x = 0.6;
+        b.thigh.rotation.x = -1.5;
+        b.knee.rotation.x = 1.6;
+        b.ankle.rotation.x = -0.1;
+        rig.spine.rotation.x = 0.34 + 0.03 * sin(t * 2.4);
+        rig.head.rotation.x = 0.3;
+      }
+      body.settle();
+      eyes.forEach((e) => e.scale.setScalar(1 + 0.12 * sin(t * 9) * sin(t * 2.3)));
+      root.updateMatrixWorld(true);
+      back.set(0, 0, 1).transformDirection(chest.matrixWorld).setY(0).normalize();
+      mantle.step(max(0, min(0.1, t - was)), back, 2.4 + s.speed * 1.2, t, root.position.y, chest.getWorldPosition(mid));
+      was = t;
       heart.visible = s.open > 0.01;
       heart.scale.setScalar(max(0.01, s.open * (1 + 0.12 * sin(t * 7))));
-      lumps.forEach((m, i) => m.position.set(0.055 * sin(t * 2 + i * 2.1), 0.055 * cos(t * 1.7 + i * 1.3), 0.05 * sin(t * 1.3 + i)));
+      lumps.forEach((m, i) => m.position.set(0.12 * sin(t * 1.4 + i * 2.1), 0.13 * cos(t * 1.2 + i * 1.3), 0.08 * sin(t + i)));
     },
   };
 }
 
-/** His little sister: nightgown, plait, red ribbon (missing it while she sleeps). */
+/** His little sister. */
 export function makeSister() {
-  const root = new T.Group();
-  const hip = joint(root, 'hip', 0, 52, 0);
-  const cloth = skin({ roughness: 0.95 }),
-    flesh = skin({ roughness: 0.7 });
-  const p = new Pattern();
-  p.loft(0xd9cdb8, [[-40, 19, 16], [-30, 16.5, 14], [-8, 11.5, 9.5], [4, 10, 8], [18, 11.5, 8.5], [27, 11, 8], [31, 5, 5]], 26, 1, ([x, y, z], a, v) => {
-    const k = 1 + (1 - v) * 0.09 * sin(a * 8);
-    return [x * k, y, z * k];
-  });
-  p.loft(0x8a3a34, [[5, 10.4, 8.4], [9, 10.6, 8.6]], 18);
-  p.finish(hip, cloth);
-  const head = joint(hip, 'head', 0, 33, 0.5);
-  const h = new Pattern(),
-    hair = new Pattern();
-  h.loft(0xe0b393, [[-3, 3.4, 3.6], [1, 5, 5.6, 1.5], [6, 7.4, 7.6, 1], [12, 7.9, 8, 0.4], [18, 6.6, 7], [21, 1, 1]], 18);
-  h.strip(0xd8a585, [0, 7.6, 8.4], [0, 6.2, 9.7], 0.7, 1, 6);
-  h.strip(0x9a4a44, [-1.7, 3.2, 7.9], [1.7, 3.2, 7.9], 0.42);
-  hair.patch(0x4a2c1c, 26, 9, (u, v) => {
-    const a = 0.72 + u * (tau - 1.44),
-      y = 23 - v * 21,
-      k = 1 + 0.03 * sin(u * 60);
-    const r = 9.2 * sin(min(1.5, 0.12 + v * 1.9)) * k;
-    return [sin(a) * r, y, cos(a) * r * 1.03 - 0.4];
-  }, (u) => 0.75 + 0.35 * sin(u * 70));
-  hair.patch(0x4a2c1c, 14, 4, (u, v) => {
-    const a = (u - 0.5) * 1.7;
-    return [sin(a) * (8.6 * sin(0.2 + v * 1.3)), 23.4 - v * 7.6, cos(a) * (9.4 * sin(0.2 + v * 1.35))];
-  }, (u) => 0.75 + 0.35 * sin(u * 50));
-  for (let i = 0; i < 6; i++) hair.strip(0x4a2c1c, [0, 5 - i * 5, -9 - i * 0.4], [0, 0.6 - i * 5, -9.6 - i * 0.4], 2.9 - i * 0.22, 2.1 - i * 0.2, 7);
-  h.finish(head, flesh);
-  hair.finish(head, skin({ roughness: 0.6 }));
-  const lids: T.Mesh[] = [];
-  for (const s of [-1, 1]) {
-    const e = new T.Mesh(new T.SphereGeometry(0.0125, 10, 8), new T.MeshStandardMaterial({ color: 0x23140e, roughness: 0.1 }));
-    e.position.set(s * 0.03, 0.095, 0.075);
-    head.add(e);
-    lids.push(e);
-  }
-  const ribbon = new T.Group();
-  const red = new T.MeshStandardMaterial({ color: 0xb81620, roughness: 0.6, side: T.DoubleSide });
-  for (const s of [-1, 1]) {
-    const loop = new T.Mesh(new T.TorusGeometry(0.03, 0.01, 6, 12), red);
-    loop.position.set(s * 0.035, 0.17, -0.085);
-    ribbon.add(loop);
-  }
+  const body = new Body('sister', 1.26);
+  const head = body.follow('head');
+  const ribbon = makeBow(1.1);
+  ribbon.position.set(0.075, 0.105, 0.045);
+  ribbon.rotation.set(0, 0.5, -0.5);
   head.add(ribbon);
-  const limb = (x: number, y: number, len: number, r: number, tint: number, foot: boolean) => {
-    const j = joint(hip, 'limb', x, y, 0),
-      q = new Pattern();
-    q.loft(tint, [[-len, r * 0.7, r * 0.7], [-len * 0.5, r * 0.85, r * 0.9], [0, r, r], [2, r * 0.5, r * 0.5]], 9);
-    if (foot) q.loft(0x4a3326, [[-len - 3, 3.2, 6.4, 2.6], [-len + 1, 3.3, 6, 2.2], [-len + 4, 2.4, 2.8]], 10);
-    else q.loft(0xe0b393, [[-len - 6, 1, 1.4], [-len - 2, 2.1, 2.5], [-len + 1, 1.8, 1.8]], 8);
-    q.finish(j, foot ? flesh : cloth);
-    return j;
-  };
-  const legs = [-1, 1].map((s) => limb(s * 5, -20, 29, 3.4, 0xe0b393, true));
-  const arms = [-1, 1].map((s) => limb(s * 11, 25, 24, 3.6, 0xd9cdb8, false));
-  const apple = new T.Mesh(new T.SphereGeometry(0.045, 14, 10), new T.MeshStandardMaterial({ color: 0xa81c14, roughness: 0.25 }));
-  apple.position.set(0, -0.31, 0.05);
-  arms[1].add(apple);
+  const hand = body.follow('handL');
+  const apple = new T.Group();
+  const ag = new T.SphereGeometry(0.036, 24, 18),
+    p = ag.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / 0.036,
+      r = Math.hypot(p.getX(i), p.getZ(i)) / 0.036;
+    p.setY(i, p.getY(i) - 0.011 * Math.exp(-r * r * 9) * Math.sign(y));
+  }
+  ag.computeVertexNormals();
+  const fruit = new T.Mesh(ag, new T.MeshStandardMaterial({ color: 0x9e130d, roughness: 0.22 }));
+  const stem = new T.Mesh(new T.CylinderGeometry(0.002, 0.003, 0.02, 6), new T.MeshStandardMaterial({ color: 0x3a2414 }));
+  stem.position.y = 0.032;
+  apple.add(fruit, stem);
+  apple.position.set(0, -0.05, 0.03);
+  fruit.castShadow = true;
+  hand.add(apple);
   return {
-    root,
+    root: body.root,
     ribbon,
     apple,
     animate(t: number, mode: 'asleep' | 'awake', walk = 0) {
       const asleep = mode === 'asleep';
-      const br = sin(t * 1.3) * 0.02;
-      hip.rotation.set(asleep ? -PI / 2 + br * 0.3 : 0.02 * sin(t * 1.4), 0, 0);
-      hip.position.y = asleep ? 0.1 : 0.52 + Math.abs(sin(t * 5)) * 0.02 * walk;
-      head.rotation.set(asleep ? 0.12 : -0.18, asleep ? 0.55 : 0.06 * sin(t * 0.7), asleep ? 0 : 0.07 * sin(t * 0.9));
-      lids.forEach((e) => (e.scale.y = asleep || sin(t * 1.9) > 0.992 ? 0.15 : 1.3));
-      legs.forEach((l, i) => (l.rotation.x = (i ? 1 : -1) * 0.5 * sin(t * 5) * walk));
-      arms.forEach((a, i) => a.rotation.set(asleep ? -0.25 : i ? -1.25 : 0.08 * sin(t * 1.4), 0, (i ? 1 : -1) * (asleep ? 0.2 : 0.14)));
+      const { rig } = body;
+      rig.animate(t, asleep ? 0 : walk * 1.6, asleep ? 0 : undefined);
+      const [r, l] = rig.sides;
+      if (asleep) {
+        // Flat on her back, breathing slowly.
+        rig.hips.rotation.set(-PI / 2, 0, 0);
+        rig.hips.position.set(0, 0.1, 0);
+        rig.spine.rotation.set(0.05 + 0.012 * sin(t * 1.2), 0, 0);
+        rig.head.rotation.set(0.12, 0.42, 0);
+        for (const { thigh, knee, ankle, arm, elbow, s } of rig.sides) {
+          thigh.rotation.set(-0.05, 0, s * 0.03);
+          knee.rotation.x = 0.06;
+          ankle.rotation.x = 0.3;
+          arm.rotation.set(-0.25, 0, s * 0.16);
+          elbow.rotation.set(-0.85, 0, -s * 0.75);
+        }
+      } else {
+        l.arm.rotation.set(-0.5 + 0.02 * sin(t * 1.3), 0, 0.1);
+        l.elbow.rotation.set(-1.2, 0, -0.15);
+        r.arm.rotation.set(0.04 * sin(t * 1.2), 0, -0.13);
+        rig.head.rotation.x = -0.16;
+        rig.head.rotation.z = 0.07 * sin(t * 0.8);
+      }
+      body.settle();
       apple.visible = !asleep;
       ribbon.visible = !asleep;
     },

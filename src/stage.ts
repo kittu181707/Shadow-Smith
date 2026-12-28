@@ -1,6 +1,5 @@
 import * as T from 'three';
-import { makeSmith } from './art/actors.js';
-import { makeBlade, makeImp, makeKing, makeSister, type Imp } from './art/creatures.js';
+import { makeBlade, makeImp, makeKing, makeSister, makeSmith, type Imp } from './art/creatures.js';
 import { CORE_COLOR, makeCore } from './art/home.js';
 import { canvasMap } from './art/land.js';
 import { makeScenery } from './art/scenery.js';
@@ -21,7 +20,6 @@ export class Stage {
   readonly world: ReturnType<typeof makeWorld>;
   private scenery: ReturnType<typeof makeScenery>;
   private hero = makeSmith();
-  private hammer: T.Object3D | undefined;
   private blade = makeBlade();
   private cores: ReturnType<typeof makeCore>[];
   private coreLamp;
@@ -50,7 +48,7 @@ export class Stage {
   private swept = 0;
   private lastMode = '';
   private silver: T.MeshStandardMaterial;
-  private body: { m: T.Mesh; old: T.Material }[] = [];
+  private skins = new Map<T.Mesh, T.Material>();
   private poured = false;
   private kingLift = 0;
   dawn = 0;
@@ -61,16 +59,11 @@ export class Stage {
     const { scene, lights, haze } = this.world;
     this.scenery = makeScenery(this.world);
     scene.add(this.hero.root);
-    // The hammer is part of the left gauntlet mesh; the blade replaces it once forged.
-    const elbow = this.hero.root.getObjectByName('Elbow -1')!;
-    this.blade.root.position.set(0, -0.31, 0.02);
+    // The blade replaces the hammer in the same hand once it is forged.
+    this.blade.root.position.set(0, -0.075, 0.05);
     this.blade.root.rotation.x = -UP;
-    elbow.add(this.blade.root);
-    this.hammer = elbow.getObjectByName('Hammer') ?? undefined;
+    this.hero.hand.add(this.blade.root);
     this.silver = new T.MeshStandardMaterial({ color: 0xe4edfa, metalness: 1, roughness: 0.06, side: T.DoubleSide, envMapIntensity: 1.7 });
-    this.hero.root.traverse((o) => {
-      if (o instanceof T.Mesh && !this.within(o, this.blade.root)) this.body.push({ m: o, old: o.material as T.Material });
-    });
     this.cores = CORE_COLOR.map((_, i) => {
       const c = makeCore(i, haze);
       scene.add(c.root);
@@ -162,19 +155,15 @@ export class Stage {
     this.herShadow.visible = false;
     scene.add(this.herShadow);
   }
-  private within(o: T.Object3D, root: T.Object3D) {
-    for (let p: T.Object3D | null = o; p; p = p.parent) if (p === root) return true;
-    return false;
-  }
   private buildBed() {
     const g = this.bed;
     g.position.set(BED[0], 0, BED[1]);
     g.rotation.y = HOUSE.yaw;
     const wood = surface('wood', 0xa88a6c, 1),
       cloth = surface('cloth', 0xffffff, 2);
-    cloth.color.setRGB(4.6, 4.2, 4.4);
+    cloth.color.setRGB(0.6, 0.55, 0.47);
     const quilt = surface('cloth', 0xffffff, 3);
-    quilt.color.setRGB(4.2, 1.3, 1.2);
+    quilt.color.setRGB(0.3, 0.07, 0.06);
     const add = (w: number, h: number, d: number, m: T.Material, x: number, y: number, z: number) => {
       const o = new T.Mesh(new T.BoxGeometry(w, h, d, 6, 2, 6), m);
       if (m !== wood) {
@@ -356,10 +345,11 @@ export class Stage {
     hero.root.position.set(x, y + down * 0.16, z);
     hero.root.rotation.set(-down * 1.45 + (float ? 0.45 : 0), face, 0, 'YXZ');
     const swing = g.swing > 0 ? Math.sin((1 - g.swing / 0.46) * Math.PI) : 0;
-    hero.animate(t, g.mode === 'play' ? speed : 0, g.gait, g.sneak && !g.busy, float ? 0.6 : g.air ? Math.max(0.2, 0.5) : 0, reach + swing * 0.35);
+    hero.rig.animate(t, g.mode === 'play' ? speed : 0, g.gait, g.sneak && !g.busy, float ? 0.6 : g.air ? Math.max(0.2, 0.5) : 0, reach + swing * 0.35);
     if (swing > 0) {
-      const arm = hero.root.getObjectByName('Shoulder -1')!,
-        spine = hero.root.getObjectByName('Spine')!;
+      const { spine, sides } = hero.rig,
+        { arm, elbow } = sides[0];
+      elbow.rotation.x -= 0.5 * Math.sin(Math.min(1, (1 - g.swing / 0.46) * 1.7) * Math.PI);
       const k = 1 - g.swing / 0.46;
       arm.rotation.x -= Math.sin(Math.min(1, k * 1.7) * Math.PI) * 2.3;
       spine.rotation.y += Math.sin(k * Math.PI * 2) * 0.5;
@@ -369,11 +359,15 @@ export class Stage {
     const m = g.liquid;
     if (m > 0.05 !== this.poured) {
       this.poured = m > 0.05;
-      for (const b of this.body) b.m.material = this.poured ? this.silver : b.old;
+      for (const b of [...hero.body.meshes, ...hero.cloth]) {
+        if (!this.skins.has(b)) this.skins.set(b, b.material as T.Material);
+        b.material = this.poured ? this.silver : this.skins.get(b)!;
+      }
     }
     hero.root.scale.set(1 + m * 0.75, 1 - m * 0.9, 1 + m * 0.75);
+    hero.settle(t, 1.2 + speed * 1.5 + (float ? 5 : 0), float ? 3 : 0);
     this.blade.root.visible = g.hasBlade || (cut === 'dawn');
-    for (const h of this.hammerParts()) h.visible = !this.blade.root.visible;
+    hero.tool.visible = !this.blade.root.visible;
     // In the last temple you are the only light left.
     const alone = g.stage === 'escape' && g.temple instanceof Neon;
     const shine = alone ? (g.temple as Neon).decoy ? 0.15 : 1 : 0;
@@ -381,10 +375,6 @@ export class Stage {
     this.heroLamp.power += ((alone ? 24 * shine : 0.9) - this.heroLamp.power) * Math.min(1, dt * 6);
     this.heroLamp.color.set(alone ? 0xff7a50 : 0xffc58a);
   }
-  private hammerParts() {
-    return this.hammer ? [this.hammer] : [];
-  }
-
   private home(g: Saga, t: number, dt: number) {
     const h = this.world.home;
     const cut = g.mode === 'cut' ? g.cut.id : '';
@@ -517,7 +507,7 @@ export class Stage {
     } else if (cut === 'dawn') sis.root.visible = ct < 16;
     if (herMode === 'asleep') {
       // Laid along the bed, head on the pillow.
-      sis.root.position.set(bedside[0] - 0.1 * Math.cos(HOUSE.yaw), 0.52, bedside[1] + 0.1 * Math.sin(HOUSE.yaw));
+      sis.root.position.set(bedside[0] - 0.02 * Math.cos(HOUSE.yaw), 0.5, bedside[1] + 0.02 * Math.sin(HOUSE.yaw));
       sis.root.rotation.y = HOUSE.yaw + UP;
     }
     sis.animate(t, herMode);
@@ -555,7 +545,7 @@ export class Stage {
       if (rise) {
         const q = smooth(clamp((ct - 14.6) / 3.6, 0, 1));
         K.root.position.set(1, -9 + q * 9, -30);
-        K.root.scale.setScalar(2.1);
+        K.root.scale.setScalar(2.3);
         K.root.rotation.y = 0;
         K.form(5, true);
         K.animate(t, { speed: 0, gait: 0, raise: q > 0.9 ? 0.7 : 0, kneel: 0, lift: 0, open: 0.8 });
@@ -586,7 +576,7 @@ export class Stage {
   private poseRaider(m: Imp, r: Raider, t: number) {
     m.root.position.set(r.x, r.y, r.z);
     m.root.rotation.set(0, r.yaw, 0);
-    m.root.scale.setScalar(1.12);
+    m.root.scale.setScalar(1);
     // Neon demons are nearly invisible until the fence lights them.
     if (r.state === 'down') {
       m.root.rotation.x = -Math.min(1.35, r.t * 6);

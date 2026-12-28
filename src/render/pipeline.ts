@@ -120,7 +120,7 @@ export class Pipeline {
       ),
       bright: make(
         `uniform sampler2D tColor; uniform vec2 uPx;
-        vec3 s(vec2 o){vec3 c=min(texture2D(tColor,vUv+o*uPx).rgb,vec3(24.));return c/(1.+max(c.r,max(c.g,c.b)));}
+        vec3 s(vec2 o){vec3 c=texture2D(tColor,vUv+o*uPx).rgb; if(!(c.r+c.g+c.b>=0.))c=vec3(0.); c=min(c,vec3(24.));return c/(1.+max(c.r,max(c.g,c.b)));}
         void main(){vec3 c=(s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))*.25;
          float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.04);m=max(c.r,max(c.g,c.b));
          gl_FragColor=vec4(c*smoothstep(.42,1.5,m),1.);}`,
@@ -157,7 +157,7 @@ export class Pipeline {
         vec3 aces(vec3 v){v=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777)*v;
           vec3 a=v*(v+.0245786)-.000090537,b=v*(.983729*v+.432951)+.238081;v=a/b;
           return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.);}
-        vec3 tap(vec2 uv){return texture2D(tColor,uv).rgb;}
+        vec3 tap(vec2 uv){vec3 c=texture2D(tColor,uv).rgb;return c.r+c.g+c.b>=0.?c:vec3(0.);}
         float lum(vec3 c){c=c/(1.+c);return dot(c,vec3(.3,.59,.11));}
         void main(){
           vec3 c=tap(vUv);
@@ -174,7 +174,7 @@ export class Pipeline {
               c=(ly<mn||ly>mx)?x:y;}
           } else {vec3 s=c+(c-(a+b+d+e)*.25)*.16;c=max(s,vec3(0.));}
           if(uContact>.5){
-            vec4 k=vec4(0.);for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)k+=texture2D(tContact,vUv+vec2(float(i),float(j))*uPx*2.);
+            vec4 k=vec4(0.);for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){vec4 q=texture2D(tContact,vUv+vec2(float(i),float(j))*uPx*2.);k+=q.r+q.a>=0.?q:vec4(0.,0.,0.,1.);}
             k/=9.;c=c*mix(1.,k.a,.82*smoothstep(2.6,.4,lum(c)*3.))+k.rgb;}
           c+=texture2D(tBloom,vUv).rgb*uBloom*.2+texture2D(tShaft,vUv).r*uShaft;
           vec2 q=(vUv-.5)*vec2(min(uAspect,1.6)/1.6,1.);

@@ -2,8 +2,7 @@ import * as T from 'three';
 import type { Saga } from '../sim/saga.js';
 import { HUB, THRONE, clamp, lerp, rng } from '../sim/layout.js';
 import { CONDUCTORS, Copper, DRAFTS, DRAW, FOCUS, GATES, Gallium, Helium, Iron, LAMPS, MILLS, Neon, PERCHES, ROD, SHUTTERS, throws } from '../sim/temples.js';
-import { makeKnight, makeLiquidKnight, makeQueen, makeSerpent, makeStag } from './creatures.js';
-import { makeThief } from './actors.js';
+import { makeKnight, makeLiquidKnight, makeQueen, makeSentry, makeSerpent, makeStag } from './creatures.js';
 import { Batch, canvasMap, crag } from './land.js';
 import { bevelled, type Site } from './site.js';
 import { NOISE, surface, weather } from './surfaces.js';
@@ -90,12 +89,11 @@ export function makeScenery(world: World) {
   // --- I. Iron: sentry, throne, crane -----------------------------------------------------------
   const iron = ((): Piece => {
     const root = group(sites[0]);
-    const guard = makeThief();
-    guard.root.scale.setScalar(1.03);
+    const guard = makeSentry();
     root.add(guard.root);
     const lantern = new T.Group();
-    lantern.position.set(0.46, 1.23, 0.41);
-    guard.root.add(lantern);
+    lantern.position.set(0, -0.24, 0.03);
+    guard.hand.add(lantern);
     mesh(lantern, cyl(0.07, 0.07, 0.2, 8), hot(3.4, 1.9, 0.7), 0, 0, 0);
     mesh(lantern, cyl(0.02, 0.1, 0.08, 8), brass, 0, 0.14, 0);
     mesh(lantern, cyl(0.1, 0.09, 0.04, 8), brass, 0, -0.12, 0);
@@ -169,6 +167,8 @@ export function makeScenery(world: World) {
         key.visible = !(here && tp.key);
         key.rotation.set(0, t * 1.5, 0.14 * Math.sin(t * 3));
         lantern.visible = fall < 0.5;
+        // Hangs true whatever the arm is doing.
+        lantern.quaternion.copy(guard.hand.quaternion).invert();
         lamp.power = fall < 0.5 && guard.root.visible ? 11 + g.exposure * 9 : 0;
         cone.set(live && g.stage === 'road', u, d, yaw, g.exposure, 2.29);
         if (here && s.lure > last) from = g.local;
@@ -741,7 +741,7 @@ export function makeScenery(world: World) {
     const g = new T.BufferGeometry(),
       p = new Float32Array(48 * 9),
       c = new Float32Array(48 * 9);
-    for (let j = 0; j < 48; j++) c.set([0.92, 0.61, 0.2, 0.43, 0.18, 0.042, 0.43, 0.18, 0.042], j * 9);
+    for (let j = 0; j < 48; j++) c.set([0.8, 0.5, 0.16, 0.03, 0.012, 0.003, 0.03, 0.012, 0.003], j * 9);
     g.setAttribute('position', new T.BufferAttribute(p, 3));
     g.setAttribute('color', new T.BufferAttribute(c, 3));
     const m = new T.Mesh(g, new T.MeshBasicMaterial({ side: T.DoubleSide, transparent: true, vertexColors: true, depthWrite: false, blending: T.AdditiveBlending }));

@@ -67,6 +67,16 @@ export function surface(kind: Surface, color = 0xffffff, repeat = 1) {
   });
   mat.normalScale.setScalar(kind === 'cloth' ? 0.45 : kind === 'path' ? 1.35 : 1.1);
   mat.envMapIntensity = 1;
+  // The cloth scan is blue denim. Keep its weave, drop its dye, so any colour can be put on it.
+  if (kind === 'cloth')
+    patch(mat, 'undyed', (s) => {
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <map_fragment>',
+        `vec3 dye=diffuseColor.rgb;
+        #include <map_fragment>
+        diffuseColor.rgb=dye*clamp(dot(diffuseColor.rgb/max(dye,vec3(.001)),vec3(.3,.4,.3))*4.2,0.,1.4);`,
+      );
+    });
   patch(mat, 'grit', (s) => {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
