@@ -14,7 +14,7 @@ const gable = -1.35,
 
 // Use one vertex buffer per finish, keeping the grain aligned along each
 // timber even on diagonal braces. The UV coordinates are in metres.
-class Joinery {
+export class Joinery {
   private readonly batches = new Map<Finish, Batch>();
   private seed = 131;
   random(): number {
@@ -119,7 +119,7 @@ class Joinery {
       geo.setIndex(b.indices);
       const mat =
         kind === 'lit'
-          ? new T.MeshBasicMaterial({ toneMapped: false })
+          ? new T.MeshBasicMaterial({ color: new T.Color(1.7, 1.45, 1.2) })
           : surface(kind, 0xffffff, repeats[kind]);
       mat.vertexColors = true;
       const mesh = new T.Mesh(geo, mat);
@@ -497,7 +497,7 @@ function tools(w: Joinery) {
       w.add(
         'wood',
         0xe9ccab,
-        new T.CylinderGeometry(0.103, 0.112, length, 7).rotateX(Math.PI / 2),
+        new T.CylinderGeometry(0.103, 0.112, length, 15).rotateX(Math.PI / 2),
         -3.641 + 0.217 * i + 0.109 * (row % 2),
         0.309 + 0.185 * row,
         3.038 + 0.042 * w.random(),

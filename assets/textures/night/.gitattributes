@@ -1,1 +1,1 @@
-*.jpg -filter -text -merge -diff
+*.webp -filter -text -merge -diff

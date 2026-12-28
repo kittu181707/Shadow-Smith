@@ -1,48 +1,60 @@
-# Shadow Smith
+# The Shadow Smith
 
-**Checkpoint 03 · The Iron Heist**
-A solo, third-person heist in The Sandbox Studio. An eclipse has put your sister to sleep. You need five stolen elements to forge the Dawnblade. Tonight you go after iron.
+Five sacred temples. Five stolen elements. One sword to break a curse.
 
-![Sneaking behind the sentry on the bridge](docs/lift.png)
+A third-person heist adventure that runs in the browser. The Hollow King has taken every shadow in the valley and your little sister will not wake. Steal five elements from their guardians, defend them at home, forge the Dawnblade and cut the curse. A first play takes about 15 to 25 minutes.
 
-Boot placement follows distance traveled, with distinct walk, crouch, sprint and air poses. Rain, wet stone and the guard’s lantern frame the approach. Wear headphones for the footsteps, cloth, coin, lock and forge. Five sound recordings generated with Sound are mixed in the game using Web Audio. The terrain, armour and buildings use [locally packaged CC0 materials](docs/materials.md).
+![Sneaking up on the sentry](docs/bridge.jpg)
 
-## Play the checkpoint
+| | |
+| --- | --- |
+| ![The Iron Knight asleep on his throne](docs/throne.jpg) | ![Sunlight in the Weeping Mountain](docs/gallium.jpg) |
+| ![The captured shadows gather at the anvil](docs/forge.jpg) | ![The Hollow King](docs/king.jpg) |
 
-Use **Play** in Studio, then **Begin heist**. At the bridge press F to throw a coin over the right parapet. Hold C and move along the middle of the bridge, passing behind the distracted sentry. Press E within reach to lift his key. Stay low until you clear him. On the far side, use E at the seal, then press E each time the moving needle enters the highlighted band. Three mistakes or a full alert meter ends the run. When the guardian wakes, the camera turns you toward home. Sprint across the bridge and stop by the magnet. Wait until the thief enters its field, trigger the magnet and take the core to the blue socket by the forge. Listen for the three knocks.
+## Run it
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # rules, plus a bot that finishes the whole campaign
+npm run build    # static site in dist/, ready for any web host
+```
+
+`dist/` uses relative paths, so it works from a domain root, a sub-folder or a zip upload. The download is about 11 MB, and the game starts once it has loaded.
+
+## Play
 
 | Control | Action |
 | --- | --- |
-| WASD / mouse | Move relative to the camera / look around. Drag if pointer lock is unavailable. |
-| Shift / Space | Sprint / jump |
-| F / C | Throw a coin near the bridge / hold to sneak |
-| E | Lift the key, open the seal, set a pin, trigger the magnet or bank the core when prompted |
-| Q | Hold to look back during the escape |
-| P / M | Pause or resume / toggle effects |
-| Enter | Start, resume or retry on a menu |
+| WASD | Move. The camera swings round behind you |
+| Mouse or left and right arrows | Turn the camera |
+| Shift, Space | Sprint, jump |
+| C | Sneak. Brace against wind. Pour under gates |
+| E | Interact, steal, fire a trap |
+| Click or J | Swing |
+| F | Throw a coin or a flare |
+| Q | Look back while fleeing |
+| Esc or P, M | Pause, mute |
 
-| At the altar | Looking back during the escape |
-| --- | --- |
-| ![Setting the iron seal](docs/altar.png) | ![The pursuer on the bridge](docs/chase.png) |
+Gamepads and touch screens work too.
 
-[See the end of this checkpoint](docs/finish.png). All captures are from the running Studio build in Edge. Its performance overlay is visible.
+**The night.** Each temple is a robbery, an escape and a defence. What endangers you there protects you at home: iron draws iron, so the magnet that nearly kills you becomes your first trap. Trapped demons are caught, never killed. While you are out, the bell on your pack may ring, and you choose whether to run home or trust your traps.
 
-## Set up a second Studio workspace
+**Tonight's raid.** One temple with one twist, the same for everyone on a given date. Best times and streaks are kept on your device.
 
-The public branch contains the original TypeScript, code models, licensed textures, tests and screenshots. Each collaborator supplies the Studio starter and SDK locally. The existing local Shadow-Smith project is already configured.
+## How it is made
 
-1. In Sandbox Studio, create a fresh **3rd Person Movement** project with the default scene. This checkpoint was built with Genesys 21.0.1, Node 24.24.0 and pnpm. Open this repository in a separate folder.
-2. Copy this repository’s `src`, `assets/textures/night`, `assets/audio/iron` and `test` folders into the fresh project, merging the directories and replacing the starter `src/game.ts`. Keep Studio's other generated files. Run `pnpm build` at the project root, then reopen the project in Studio to register the game classes.
-3. In the default scene add one **Night Raid** component as a world root, name it **Nightfall** and set its position to **(0, 8, 0)**. Keep its rotation zero and scale one. Leave the default game mode override empty. Set Directional Light intensity to **1.1**, Sky brightness to **0.2** and Sky environment map intensity to **0.22**. Add a single **Fog** node in exponential mode with colour `#6483a1` and density **0.016**. Save. The custom node generates the valley, forge and actors.
-4. Press **Play**. For browser testing from that project run `pnpm dev --hot-reload` and use its local address. Run `pnpm test` for the simulation tests.
+- [`src/sim`](src/sim): every rule, with no rendering. It steps at a fixed 1/120 s, so all screens play the same night.
+- [`src/art`](src/art): the valley, temples, creatures and effects. `cast.ts` drives every humanoid skeleton from one gait, and simulates capes.
+- [`src/render`](src/render): lighting, height fog, wet-ground reflections, ambient occlusion, bloom and the film grade. Quality adapts to the machine.
+- [`src/ui`](src/ui): interface, input, sound and saves.
+- [`src/story.ts`](src/story.ts): all story text and every camera shot.
+- [`tools`](tools): how the character files were converted and compressed.
 
-## Scope
+### Sandbox Studio
 
-This is a short desktop review build with one element, one pursuer and one trap. The first successful heist takes around half a minute on the direct route. This checkpoint resets on retry. The remaining temples, full story, final fight, leaderboard and mobile controls are future work.
+`src/game.ts` and `src/night-raid.ts` mount the same game inside a Genesys project. Copy `src` and `assets` into a fresh Studio project, add `three` and one **Night Raid** component at the world root, then press Play. The web build is the tested one. The Studio adapter has only been type-checked against Genesys 21.0.1.
 
-### Code map
+## Credits
 
-- [Heist rules and movement](src/heist.ts) and [tests](test/heist.test.ts)
-- [Studio game mode](src/game.ts) and [camera and scene component](src/night-raid.ts)
-- [Sound mix](src/foley.ts) and [sentry](src/art/sentry.ts)
-- [Models and valley](src/art) and [interface, input and effects](src/interface.ts)
+Characters are adapted from work by mohsenmousavi2313, DJMaesen, DM-913, LasquetiSpice, zcxsad1, 3dhdscan, Boooooop, Loïc Norgeot and Model Thomas, used under CC BY 4.0. The sister is built on the CC0 MakeHuman base mesh. Links and changes are listed in [docs/credits.md](docs/credits.md) and in the game's Credits menu. Materials are [CC0 from Poly Haven](docs/materials.md).

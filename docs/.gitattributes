@@ -1,1 +1,1 @@
-*.png -filter -text -diff -merge
+*.jpg -filter -text -merge -diff
