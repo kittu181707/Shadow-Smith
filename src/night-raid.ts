@@ -9,16 +9,23 @@ function createRaid() {
   const valley = makeValley(),
     hero = makeSmith(),
     thief = makeThief();
-  const camera = new T.PerspectiveCamera(56, 1, 0.08, 240);
+  const camera = new T.PerspectiveCamera(55, 1, 0.08, 240);
   const root = valley.root;
   root.add(hero.root, thief.root, camera);
   const shadow = new T.Mesh(
-    new T.CircleGeometry(0.53, 20),
-    new T.MeshBasicMaterial({ color: 0x11112a, transparent: true, opacity: 0.68, depthWrite: false }),
+    new T.PlaneGeometry(1.99, 2.3),
+    new T.MeshBasicMaterial({
+      map: valley.haze,
+      color: 0x040610,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+    }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.scale.y = 0.64;
-  root.add(shadow);
+  const pursuerShadow = shadow.clone();
+  root.add(shadow, pursuerShadow);
   const h = new Heist();
   let t = 0;
   function draw(dt: number) {
@@ -29,6 +36,9 @@ function createRaid() {
     hero.animate(t, h.ended || h.paused ? 0 : h.speed / field.sprint);
     const carrying = h.phase === 'escape' || h.phase === 'safe';
     thief.root.visible = carrying || h.ended;
+    pursuerShadow.visible = thief.root.visible;
+    pursuerShadow.position.set(h.thiefX, 0.016, h.thiefZ);
+    shadow.scale.x = 1 + h.y * 0.78;
     thief.root.position.set(h.thiefX, h.phase === 'safe' || h.phase === 'won' ? 1.28 : 0.03, h.thiefZ);
     thief.root.rotation.set(
       0,
@@ -45,7 +55,7 @@ function createRaid() {
     const reveal = h.phase === 'escape' && h.thiefDelay > field.grace;
     const rear = h.phase === 'escape' && (h.rearView || reveal);
     const yaw = rear ? 0 : h.yaw;
-    const zoom = reveal ? 7.1 : rear ? 5.4 : h.phase === 'escape' ? 5.2 : 4.45;
+    const zoom = reveal ? 7.1 : rear ? 5.4 : h.phase === 'escape' ? 4.8 : 3.65;
     const vx = Math.sin(yaw),
       vz = -Math.cos(yaw);
     let arm = zoom;
@@ -53,12 +63,12 @@ function createRaid() {
     if (vz > 0) arm = Math.min(arm, (h.z + 33.05) / vz);
     arm = clamp(arm, 1.1, zoom);
     const close = h.phase === 'approach' ? clamp((field.altar + 8 - h.z) / 6, 0, 1) : 0;
-    const focus = 1.44 + h.y * 0.55;
-    const pitch = reveal ? -0.072 : rear ? 0.08 : h.pitch - close * 0.122;
+    const focus = 1.49 + h.y * 0.55;
+    const pitch = h.phase === 'ready' ? 0.003 : reveal ? -0.072 : rear ? 0.08 : h.pitch - close * 0.062;
     camera.position.set(
-      h.x + (rear ? 0.85 : 0) - vx * arm,
+      h.x + (h.phase === 'ready' ? -1.18 : rear ? 0.85 : (0.59 + close * 0.44) * Math.cos(yaw)) - vx * arm,
       focus + arm * Math.tan(rear ? 0.08 : h.pitch),
-      h.z - vz * arm,
+      h.z + (rear ? 0 : 0.59 * Math.sin(yaw)) - vz * arm,
     );
     camera.rotation.set(-pitch, -yaw, 0, 'YXZ');
     camera.updateMatrixWorld();

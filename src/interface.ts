@@ -25,19 +25,19 @@ export class Interface {
     root.className = 'ss-raid';
     const style = document.createElement('style');
     style.textContent = `
-    .ss-raid{position:absolute;inset:0;overflow:hidden;z-index:20;pointer-events:auto;color:#fff7df;font:600 clamp(12px,1.5vw,17px)/1.4 'Segoe UI',sans-serif;user-select:none;text-align:left}
+    .ss-raid{position:absolute;inset:0;overflow:hidden;z-index:20;pointer-events:auto;color:#fff7df;background:radial-gradient(ellipse at center,transparent 45%,rgba(4,9,17,.35));font:500 clamp(12px,1.33vw,17px)/1.4 'Segoe UI',sans-serif;user-select:none;text-align:left}
     .ss-raid *{box-sizing:border-box}
     .ss-raid .ss-panel{position:absolute;inset:0;padding:6% 6%;display:flex;align-items:flex-start;justify-content:center;flex-direction:column;background:linear-gradient(90deg,rgba(6,8,24,.96),rgba(9,12,35,.7) 30%,transparent 68%)}
     .ss-raid .ss-panel[hidden],.ss-raid [hidden]{display:none}
     .ss-raid .ss-title{font:normal clamp(32px,min(6.8vw,11vh),106px)/.94 Georgia,serif;letter-spacing:-.04em;white-space:pre-line;color:#fff4d8;text-shadow:0 3px 20px #0a0c23;margin:3vh 0}
     .ss-raid .ss-chapter{color:#ffc676;font-size:.74em;letter-spacing:.25em;text-transform:uppercase}
     .ss-raid .ss-copy{max-width:min(26em,48%);text-shadow:0 2px 5px #000;line-height:1.6;font-weight:450}
-    .ss-raid button{border:1px solid #ffdc9e;border-radius:4px;font:700 .88em 'Segoe UI',sans-serif;background:#ffc573;color:#21172b;cursor:pointer;padding:.95em 2em;margin-top:3vh;letter-spacing:.04em}
+    .ss-raid button{border:1px solid #ffdc9e;border-radius:4px;font:700 .88em 'Segoe UI',sans-serif;background:#d5ad72;color:#21172b;cursor:pointer;padding:.95em 2em;margin-top:3vh;letter-spacing:.04em}
     .ss-raid button:hover{background:#fff0bc}
-    .ss-raid .ss-objective,.ss-raid .ss-time,.ss-raid .ss-help{position:absolute;background:#0b0f26df;padding:.7em 1.15em;border:1px solid #ffffff26;border-radius:5px;text-shadow:0 1px 3px #000}
-    .ss-raid .ss-objective{top:max(48px,5%);left:3%;border-left:3px solid #ffbf65}
+    .ss-raid .ss-objective,.ss-raid .ss-time,.ss-raid .ss-help{position:absolute;padding:.55em 1.25em;text-shadow:0 1px 3px #000,0 0 12px #000;background:linear-gradient(90deg,#090e15a8,transparent);font-family:Georgia,serif;letter-spacing:.045em}
+    .ss-raid .ss-objective{top:max(48px,5%);left:3%;border-left:2px solid #c89c5c}
     .ss-raid .ss-time{top:max(48px,5%);right:3%;font-variant-numeric:tabular-nums;color:#ffdc97}
-    .ss-raid .ss-help{bottom:6%;left:50%;transform:translateX(-50%);max-width:95%;width:max-content;font-size:.86em;text-align:center;color:#ffe6b5}
+    .ss-raid .ss-help{background:linear-gradient(90deg,transparent,#060b12cc 18%,#060b12cc 82%,transparent);padding:.67em 2.8em;border-bottom:1px solid #d4a76d55;bottom:4%;left:50%;transform:translateX(-50%);max-width:95%;width:max-content;font-size:.86em;text-align:center;color:#ffe6b5}
     `;
     const label = document.createElement('div');
     label.className = 'ss-chapter';

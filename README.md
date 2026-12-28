@@ -1,9 +1,11 @@
 # Shadow Smith
 
-**Checkpoint 01 · The Iron Heist**
+**Checkpoint 02 · The Iron Heist**
 A solo, third-person heist in The Sandbox Studio. An eclipse has put your sister to sleep. You need five stolen elements to forge the Dawnblade. Tonight you go after iron.
 
-![The smith at the forge, facing the Iron Temple under a black sun](docs/start.png)
+![The smith at the forge, facing the Iron Temple by moonlight](docs/start.png)
+
+This graphics pass adds a vaulted sanctuary, a timber smithy, animated fire, mist, a pine ravine and a closer shoulder camera. The terrain, armour and buildings use [locally packaged CC0 materials](docs/materials.md).
 
 ## Play the checkpoint
 
@@ -26,16 +28,16 @@ Use **Play** in Studio, then **Begin heist**. Cross the bridge and steal the ora
 
 ## Set up a second Studio workspace
 
-The public branch contains the original TypeScript, models, tests and screenshots. Each collaborator supplies the Studio starter and SDK locally. The existing local Shadow-Smith project is already configured.
+The public branch contains the original TypeScript, code models, licensed textures, tests and screenshots. Each collaborator supplies the Studio starter and SDK locally. The existing local Shadow-Smith project is already configured.
 
 1. In Sandbox Studio, create a fresh **3rd Person Movement** project with the default scene. This checkpoint was built with Genesys 21.0.1, Node 24.24.0 and pnpm. Open this repository in a separate folder.
-2. Copy this repository’s `src` and `test` folders into the fresh project, merging the directories and replacing the starter `src/game.ts`. Keep Studio's other generated files. Run `pnpm build` at the project root, then reopen the project in Studio to register the game classes.
-3. In the default scene add one **Night Raid** component as a world root, name it **Nightfall** and set its position to **(0, 8, 0)**. Keep its rotation zero and scale one. Leave the default game mode override empty. Set Directional Light intensity to **1.1**, Sky brightness to **0.2** and Sky environment map intensity to **0.22**. Save. The custom node generates the valley, forge and actors.
+2. Copy this repository’s `src`, `assets/textures/night` and `test` folders into the fresh project, merging the directories and replacing the starter `src/game.ts`. Keep Studio's other generated files. Run `pnpm build` at the project root, then reopen the project in Studio to register the game classes.
+3. In the default scene add one **Night Raid** component as a world root, name it **Nightfall** and set its position to **(0, 8, 0)**. Keep its rotation zero and scale one. Leave the default game mode override empty. Set Directional Light intensity to **1.1**, Sky brightness to **0.2** and Sky environment map intensity to **0.22**. Add a single **Fog** node in exponential mode with colour `#6483a1` and density **0.016**. Save. The custom node generates the valley, forge and actors.
 4. Press **Play**. For browser testing from that project run `pnpm dev --hot-reload` and use its local address. Run `pnpm test` for the simulation tests.
 
 ## Scope
 
-This is a short desktop review build with one element, one pursuer and one trap. A direct sprint takes around 13 seconds. This checkpoint resets on retry. The remaining temples, full story, final fight, leaderboard and mobile controls are future work.
+This is a short desktop review build with one element, one pursuer and one trap. A clean sprint takes roughly 15 seconds. This checkpoint resets on retry. The remaining temples, full story, final fight, leaderboard and mobile controls are future work.
 
 ### Code map
 

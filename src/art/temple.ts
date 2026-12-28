@@ -1,533 +1,547 @@
 import * as THREE from 'three';
+import { surface } from './surfaces.js';
 
-type Point = [number, number];
+type P = [number, number, number];
+type Profile = [number, number][];
+const tau = Math.PI * 2;
 
-const basalt = 0x323451;
-const iron = 0x515875;
-const steel = 0x727d99;
-const shadow = 0x18192e;
-const gold = 0xf2ab53;
-const bronze = 0xad663b;
-
-// Combine the plates, masonry and individual links into one draw per moving part.
-// Positions are in model space, the gate faces +Z, and the foundation is at Y=0.
-class Metalwork {
-  private positions: number[] = [];
+// Faces share a metre-based projection across the coursed stone. Pick the
+// dominant plane per face so even the deep reveals have texture coordinates.
+class Masonry {
+  private xyz: number[] = [];
+  private uv: number[] = [];
   private colors: number[] = [];
+  private index: number[] = [];
+  private rgb = new THREE.Color();
 
-  add(g: THREE.BufferGeometry, tint: number) {
-    const pos = g.getAttribute('position');
-    const rgb = new THREE.Color(tint);
-    const count = g.index ? g.index.count : pos.count;
-    for (let i = 0; i < count; i++) {
-      const v = g.index ? g.index.getX(i) : i;
-      this.positions.push(pos.getX(v), pos.getY(v), pos.getZ(v));
-      this.colors.push(rgb.r, rgb.g, rgb.b);
+  face(color: number | ((p: P) => number), a: P, b: P, c: P, d?: P, flip = false) {
+    const u = new THREE.Vector3().fromArray(b).sub(new THREE.Vector3().fromArray(a));
+    const v = new THREE.Vector3().fromArray(c).sub(new THREE.Vector3().fromArray(a));
+    const n = u.cross(v);
+    const x = Math.abs(n.x),
+      y = Math.abs(n.y),
+      z = Math.abs(n.z);
+    const i = this.xyz.length / 3;
+
+    for (const p of d ? [a, b, c, d] : [a, b, c]) {
+      this.rgb.setHex(typeof color === 'number' ? color : color(p));
+      this.xyz.push(...p);
+      this.colors.push(this.rgb.r, this.rgb.g, this.rgb.b);
+      this.uv.push(x > y && x > z ? p[2] : p[0], y > x && y > z ? p[2] : p[1]);
     }
-    g.dispose();
-  }
-
-  box(color: number, x: number, y: number, z: number, w: number, h: number, d: number) {
-    this.add(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color);
-  }
-
-  // Tilt each half of the great helm back from its central ridge.
-  plate(color: number, outline: Point[], z: number, depth: number, bevel = 0, rake = 0) {
-    const path = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
-    const g = new THREE.ExtrudeGeometry(path, {
-      depth,
-      bevelEnabled: bevel > 0,
-      bevelThickness: bevel,
-      bevelSize: bevel,
-      bevelSegments: 1,
-    });
-    g.translate(0, 0, z - depth);
-    const p = g.getAttribute('position');
-    if (rake) {
-      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) - rake * Math.abs(p.getX(i)));
-    }
-    this.add(g, color);
-  }
-
-  geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
-    g.computeVertexNormals();
-    return g;
-  }
-}
-
-function buildHelm(armor: Metalwork, fire: Metalwork, eyes: Metalwork) {
-  for (const sign of [-1, 1]) {
-    const side = (points: Point[]): Point[] => points.map(([x, y]) => [sign * x, y]);
-    const panel = (color: number, points: Point[], z: number, thickness = 0.25, edge = 0.06) =>
-      armor.plate(color, side(points), z, thickness, edge, 0.24);
-
-    // A dark recessed socket connects the hot visor and the furnace behind the grille.
-    panel(
-      shadow,
-      [
-        [0, 0.2],
-        [4.7, 0.2],
-        [5.65, 7.9],
-        [4.2, 10],
-        [0, 11],
-      ],
-      1.23,
-      3,
-      0,
-    );
-    panel(
-      iron,
-      [
-        [0, 7.8],
-        [4.8, 9.1],
-        [5.24, 10.1],
-        [3.38, 12.2],
-        [0, 13.05],
-      ],
-      1.65,
-      3.4,
-      0.12,
-    );
-    panel(
-      basalt,
-      [
-        [1.7, 8.6],
-        [2.8, 12],
-        [4.95, 10.4],
-        [5.55, 9.2],
-      ],
-      1.81,
-    );
-    panel(
-      steel,
-      [
-        [0, 8.75],
-        [0.95, 10.65],
-        [0, 14.85],
-      ],
-      1.9,
-      2.15,
-    );
-    panel(
-      gold,
-      [
-        [0, 9.4],
-        [0.41, 10.66],
-        [0, 13.65],
-      ],
-      2.04,
-      0.21,
-      0.02,
-    );
-    // Towering horns forged from a single folded plate.
-    panel(
-      iron,
-      [
-        [3.55, 8.7],
-        [4.45, 11.4],
-        [5.87, 11.93],
-        [6.97, 14.3],
-        [6.63, 10.36],
-        [5.6, 8.3],
-      ],
-      1.86,
-      1.4,
-      0.11,
-    );
-    panel(
-      gold,
-      [
-        [4.0, 9.2],
-        [4.58, 11.36],
-        [5.92, 11.92],
-        [6.84, 13.95],
-        [6.13, 11.28],
-        [5.05, 10.85],
-      ],
-      2.02,
-      0.2,
-      0.035,
-    );
-    panel(
-      steel,
-      [
-        [0, 7.35],
-        [5.9, 9.28],
-        [5.21, 10.12],
-        [0.98, 9.21],
-        [0, 8.55],
-      ],
-      2.06,
-      1.0,
-      0.1,
-    );
-    panel(
-      bronze,
-      [
-        [0, 7.27],
-        [5.8, 9.16],
-        [5.4, 9.75],
-        [1.25, 8.47],
-        [0, 8.23],
-      ],
-      2.18,
-    );
-    panel(
-      gold,
-      [
-        [0, 7.22],
-        [5.82, 9.13],
-        [5.61, 9.42],
-        [0, 7.7],
-      ],
-      2.3,
-      0.15,
-      0.02,
-    );
-    eyes.plate(
-      0xff4b12,
-      side([
-        [0, 6.48],
-        [3.92, 7.51],
-        [4.79, 8.67],
-        [0, 7.18],
-      ]),
-      1.6,
-      0.22,
-      0,
-      0.24,
-    );
-    eyes.plate(
-      0xffe494,
-      side([
-        [0, 6.76],
-        [3.81, 7.81],
-        [4.32, 8.39],
-        [0, 7.08],
-      ]),
-      1.65,
-      0.1,
-      0,
-      0.24,
-    );
-
-    // Cheek plate, flared ear guard and three brass-edged ventilation slots.
-    panel(
-      iron,
-      [
-        [0.12, 6.19],
-        [3.9, 7.19],
-        [5.1, 8.48],
-        [4.82, 1.1],
-        [3.24, 0.28],
-        [2.73, 3.75],
-        [0, 5.34],
-      ],
-      1.92,
-      1.2,
-      0.11,
-    );
-    panel(
-      steel,
-      [
-        [3.1, 3.6],
-        [4.45, 6.85],
-        [4.95, 7.63],
-        [4.6, 1.28],
-        [3.81, 0.86],
-      ],
-      2.07,
-      0.35,
-    );
-    panel(
-      basalt,
-      [
-        [4.68, 0.42],
-        [5.98, 1.31],
-        [5.79, 8.9],
-        [4.86, 7.73],
-      ],
-      2,
-      2.1,
-      0.09,
-    );
-    panel(
-      bronze,
-      [
-        [4.83, 1.15],
-        [5.28, 1.59],
-        [5.47, 8.23],
-        [4.93, 7.8],
-      ],
-      2.12,
-    );
-    panel(
-      gold,
-      [
-        [0, 4.85],
-        [2.9, 3.47],
-        [3.42, 0.48],
-        [3.23, 3.97],
-        [0, 5.88],
-      ],
-      2.16,
-      0.3,
-      0.04,
-    );
-    panel(
-      basalt,
-      [
-        [0, 0.1],
-        [2.86, 0.1],
-        [2.51, 3.31],
-        [0, 4.61],
-      ],
-      1.82,
-      1.4,
-    );
-    for (let i = 0; i < 3; i++) {
-      const x = 0.34 + i * 0.72;
-      const h = 4.18 - x * 0.53;
-      panel(
-        shadow,
-        [
-          [x, 0.4],
-          [x + 0.53, 0.83],
-          [x + 0.49, h - 0.2],
-          [x, h],
-        ],
-        1.95,
-        0.2,
-        0.02,
-      );
-      fire.plate(
-        0xff661b,
-        side([
-          [x + 0.15, 0.69],
-          [x + 0.34, 0.95],
-          [x + 0.3, h - 0.37],
-          [x + 0.12, h - 0.26],
-        ]),
-        2.01,
-        0.1,
-        0,
-        0.24,
-      );
-    }
-    panel(
-      steel,
-      [
-        [0, 4.18],
-        [0.48, 5.32],
-        [0.1, 6.65],
-        [0, 6.69],
-      ],
-      2.29,
-      0.55,
-      0.035,
-    );
-    for (const x of [1.45, 2.6, 3.75, 4.9]) {
-      armor.add(
-        new THREE.CylinderGeometry(0.09, 0.145, 0.12, 6)
-          .rotateX(Math.PI / 2)
-          .translate(x * sign, 7.71 + x * 0.32, 2.28 - 0.24 * x),
-        gold,
-      );
+    if (flip) {
+      this.index.push(i, i + 2, i + 1);
+      if (d) this.index.push(i, i + 3, i + 2);
+    } else {
+      this.index.push(i, i + 1, i + 2);
+      if (d) this.index.push(i, i + 2, i + 3);
     }
   }
-}
 
-function buildTower(armor: Metalwork, fire: Metalwork, sign: number) {
-  const x = 8.56 * sign;
-  armor.box(basalt, x, 4.65, -2.3, 5.72, 9.3, 3.55);
-  for (const dx of [-1.98, 1.98]) {
-    const tx = x + dx;
-    armor.box(iron, tx, 5.8, -1, 1.35, 11.6, 2.42);
-    armor.box(steel, tx, 5.27, 0.27, 0.8, 9.54, 0.22);
-    armor.box(shadow, tx, 6.9, 0.41, 0.37, 5.8, 0.18);
-    fire.box(0xff951f, tx, 6.83, 0.52, 0.12, 5.35, 0.12);
-    for (const y of [3.7, 9.97, 11.47]) {
-      armor.box(bronze, tx, y, -1, 1.62, 0.36, 2.89);
-      armor.box(gold, tx, y + 0.16, -1, 1.71, 0.1, 2.98);
-    }
-    armor.add(new THREE.ConeGeometry(1.12, 2.65, 4).rotateY(Math.PI / 4).translate(tx, 12.97, -1), iron);
-    armor.add(new THREE.OctahedronGeometry(0.29).scale(1, 2, 1).translate(tx, 14.08, -1), gold);
-  }
-
-  armor.box(steel, x, 10.7, -1.91, 4.54, 1.61, 2.59);
-  armor.box(gold, x, 10.1, -0.33, 3.8, 0.15, 0.49);
-  const banner = (color: number, shape: Point[], z: number) =>
-    armor.plate(
-      color,
-      shape.map(([dx, y]) => [x + dx, y]),
-      z,
-      0.1,
-    );
-  banner(
-    0x92213d,
-    [
-      [-1.1, 10.05],
-      [1.1, 10.05],
-      [1.1, 5.65],
-      [0, 4.7],
-      [-1.1, 5.65],
-    ],
-    0.01,
-  );
-  banner(
-    0xd33d42,
-    [
-      [-0.87, 10.05],
-      [0.3, 10.05],
-      [0.27, 5.21],
-      [0, 5.02],
-      [-0.83, 5.76],
-    ],
-    0.05,
-  );
-  for (const s of [-1, 1]) {
-    banner(
-      gold,
-      [
-        [s * 0.99, 10],
-        [s * 0.99, 5.7],
-        [0, 4.87],
-        [0, 5.04],
-        [s * 0.88, 5.76],
-        [s * 0.88, 10],
-      ],
-      0.11,
-    );
-    banner(
-      gold,
-      [
-        [0, 6.05],
-        [0, 8.99],
-        [s * 0.2, 8.56],
-        [s * 0.13, 7.8],
-        [s * 0.65, 8.21],
-        [s * 0.47, 7.67],
-        [s * 0.13, 7.42],
-      ],
-      0.14,
-    );
-    banner(
-      gold,
-      [
-        [0, 6.92],
-        [s * 0.54, 7.4],
-        [0, 7.17],
-      ],
-      0.14,
-    );
-  }
-
-  // Heavy links descending from the helmet to the outer corner of the dais.
-  const ring = new THREE.TorusGeometry(0.335, 0.104, 5, 8).scale(1, 1.45, 1);
-  for (let i = 0; i < 12; i++) {
-    const t = i / 11;
-    armor.add(
-      ring
-        .clone()
-        .rotateY(i % 2 ? 1.15 : 0)
-        .rotateZ(sign * 0.58)
-        .translate(sign * (5.38 + t * 5.57), 8.1 - 7.4 * t - 0.74 * Math.sin(t * Math.PI), 1.15 + 2.05 * t),
-      i % 2 ? iron : steel,
-    );
-  }
-  ring.dispose();
-  armor.box(basalt, x, 0.34, 0.67, 5.53, 0.68, 6.51);
-  armor.box(steel, x, 0.69, 0.67, 5.68, 0.16, 6.65);
-}
-
-function buildFist(sign: number) {
-  const hand = new Metalwork();
-  // Interlocked, chamfered fingertips and knuckles, largest at the index.
-  const gauntlet = (
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
+  // Sweep a moulding, including its return into the darker recess.
+  sweep(
     color: number,
-    trim: number,
-  ) => {
-    const a = w / 2,
-      b = h / 2;
-    const points: Point[] = [
-      [-a, -b + trim],
-      [-a + trim, -b],
-      [a - trim, -b],
-      [a, -b + trim],
-      [a, b - trim],
-      [a - trim, b],
-      [-a + trim, b],
-      [-a, b - trim],
-    ];
-    hand.plate(
+    profile: Profile,
+    steps: number,
+    point: (r: number, z: number, t: number) => P,
+    reverse = false,
+  ) {
+    for (let i = 0; i < steps; i++) {
+      const t = i / steps,
+        end = (i + 1) / steps;
+      for (let k = 1; k < profile.length; k++) {
+        const [a, b] = profile[k - 1],
+          [c, d] = profile[k];
+        this.face(color, point(a, b, t), point(c, d, t), point(c, d, end), point(a, b, end), reverse);
+      }
+    }
+  }
+
+  // Octagonal shafts and capitals, with a square section on the buttresses.
+  shaft(color: number, x: number, z: number, profile: Profile, sides = 8, depth = 1) {
+    const scale = 1 / Math.cos(Math.PI / sides);
+    this.sweep(
       color,
-      points.map(([u, v]) => [sign * (x + u), y + v]),
-      z,
-      d,
-      0.053,
-    );
-  };
-  gauntlet(6.94, 2.38, 2.27, 5.45, 3.01, 2.61, basalt, 0.86);
-  for (let i = 0; i < 4; i++) {
-    const x = 4.91 + i * 1.27;
-    const z = 3.89 - Math.pow(i - 1, 2) * 0.125;
-    const h = 3.83 - Math.pow(i - 1, 2) * 0.22;
-    gauntlet(x, 1.33, z - 0.14, 1.12, 0.93, 1.61, iron, 0.18);
-    gauntlet(x, 1.87, z - 0.07, 1.1, 0.18, 1.66, bronze, 0.05);
-    gauntlet(x, h / 2 + 1, z, 1.13, h - 2, 1.75, steel, 0.22);
-    gauntlet(x, h - 0.6, z + 0.067, 0.81, 0.78, 0.27, iron, 0.16);
-    hand.add(
-      new THREE.OctahedronGeometry(0.22).scale(1, 1, 0.53).translate(sign * x, h - 0.6, z + 0.13),
-      gold,
+      profile,
+      sides,
+      (r, y, t) => {
+        const a = t * tau + Math.PI / sides;
+        return [x + Math.sin(a) * r * scale, y, z + Math.cos(a) * r * scale * depth];
+      },
+      true,
     );
   }
-  gauntlet(4.07, 1.98, 3.01, 1.19, 1.96, 2.45, steel, 0.34);
-  return hand.geometry();
+
+  block(color: number, x: number, y: number, z: number, w: number, h: number, d: number, lean = 0) {
+    const p = (s: number, t: number, q: number): P => [
+      x + (s * w) / 2 + (lean * t) / 2,
+      y + (t * h) / 2,
+      z + (q * d) / 2,
+    ];
+    for (const s of [-1, 1]) {
+      this.face(color, p(-1, -1, s), p(1, -1, s), p(1, 1, s), p(-1, 1, s), s < 0);
+      this.face(color, p(s, -1, 1), p(s, -1, -1), p(s, 1, -1), p(s, 1, 1), s < 0);
+      this.face(color, p(-1, s, 1), p(1, s, 1), p(1, s, -1), p(-1, s, -1), s < 0);
+    }
+  }
+
+  addTo(group: THREE.Group, material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, name: string) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.xyz, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setIndex(this.index);
+    g.computeVertexNormals();
+    material.vertexColors = true;
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = name;
+    mesh.receiveShadow = material instanceof THREE.MeshStandardMaterial;
+    group.add(mesh);
+  }
+}
+
+// Two compass arcs meet at a true cusp. The same construction is used for
+// the great west door, lancet windows and the openings in the belfries.
+function arch(r: number, t: number) {
+  return [r * (2 * Math.cos((Math.PI * t) / 3) - 1), 2 * r * Math.sin((Math.PI * t) / 3)];
 }
 
 export function makeTemple() {
   const root = new THREE.Group();
-  root.name = 'Iron Guardian';
-  const armor = new Metalwork(),
-    fire = new Metalwork(),
-    eyes = new Metalwork();
-  const stone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.71, metalness: 0.14 });
-  const coals = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  const visor = coals.clone();
-  buildHelm(armor, fire, eyes);
-  const fists = [-1, 1].map((sign) => {
-    buildTower(armor, fire, sign);
-    const fist = new THREE.Mesh(buildFist(sign), stone);
-    root.add(fist);
-    return fist;
-  });
-  root.add(
-    new THREE.Mesh(armor.geometry(), stone),
-    new THREE.Mesh(fire.geometry(), coals),
-    new THREE.Mesh(eyes.geometry(), visor),
+  root.name = 'Iron Guardian • West front';
+  const wall = new Masonry(),
+    cut = new Masonry(),
+    metal = new Masonry(),
+    velvet = new Masonry(),
+    glass = new Masonry();
+  const ash = 0xd6d2c8,
+    pale = 0xfff4dd,
+    soot = 0x787875,
+    black = 0x241d20,
+    brass = 0xca8856;
+  let seed = 711;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const stone = () => [ash, 0xb3b0a5, 0xaca99e, 0xddd5c8, 0xc8beb2][Math.floor(random() * 5)];
+
+  function lancet(x: number, base: number, spring: number, z: number, r: number, lit: boolean) {
+    const frame: Profile = [
+      [r, z + 0.01],
+      [r, z + 0.18],
+      [r + 0.07, z + 0.24],
+      [r + 0.17, z + 0.14],
+      [r + 0.17, z - 0.02],
+    ];
+    const pane = lit ? glass : cut;
+    const tint = lit ? 0xe97539 : black;
+    pane.face(tint, [x - r, base, z], [x + r, base, z], [x + r, spring, z], [x - r, spring, z]);
+    for (const s of [-1, 1]) {
+      const arcPoint = (radius: number, h: number, t: number): P => {
+        const [dx, dy] = arch(radius, t);
+        return [x + s * dx, spring + dy, h];
+      };
+      cut.sweep(ash, frame, 4, arcPoint, s < 0);
+      cut.sweep(ash, frame, 1, (w, h, t) => [x + s * w, base + t * (spring - base), h], s < 0);
+      for (let i = 0; i < 4; i++)
+        pane.face(tint, [x, spring, z], arcPoint(r, z, i / 4), arcPoint(r, z, (i + 1) / 4), undefined, s < 0);
+    }
+    metal.block(soot, x, (base + spring) / 2 + 0.78 * r, z + 0.043, 0.09, spring - base + 1.56 * r, 0.1);
+    cut.block(ash, x, base, z, r * 2 + 0.55, 0.18, 0.65);
+    metal.block(soot, x, spring - 0.2, z + 0.07, r * 2, 0.08, 0.1);
+  }
+
+  // The gate sits behind four stepped reveals. Stone joints and chipped
+  // voussoirs interrupt the continuous outer drip mould.
+  const spring = 4.15;
+  for (const s of [-1, 1]) {
+    const arcPoint = (radius: number, z: number, t: number): P => {
+      const [dx, dy] = arch(radius, t);
+      return [s * dx, spring + dy, z];
+    };
+    const portal: Profile = [
+      [2.48, -2.55],
+      [2.48, -0.4],
+      [2.6, -0.28],
+      [2.6, 0],
+      [2.81, 0.2],
+      [2.81, 0.46],
+      [3.05, 0.62],
+      [3.05, 0.84],
+      [3.32, 1],
+      [3.32, 1.25],
+      [3.52, 1.37],
+      [3.52, 1.55],
+      [4.19, 1.55],
+      [4.25, 1.75],
+      [4.4, 1.75],
+      [4.5, 1.6],
+      [4.5, -0.1],
+    ];
+    cut.sweep(ash, portal, 10, arcPoint, s < 0);
+    cut.sweep(ash, portal, 1, (r, z, t) => [s * r, t * spring, z], s < 0);
+    for (let i = 0; i < 10; i++) {
+      if (s === 1 && i === 4) continue;
+      const front = 1.65 + 0.08 * random();
+      const r = 3.54 + 0.045 * random();
+      cut.sweep(
+        stone(),
+        [
+          [r, 1.53],
+          [r, front],
+          [4.16, front],
+          [4.16, 1.53],
+        ],
+        1,
+        (w, h, t) => arcPoint(w, h, (i + 0.025 + t * 0.95) / 10),
+        s < 0,
+      );
+    }
+    // Fill behind the arch up to the steep roofline.
+    for (let i = 0; i < 10; i++) {
+      const a = arcPoint(4.48, -0.06, i / 10),
+        b = arcPoint(4.48, -0.06, (i + 1) / 10);
+      const roof = (p: P): P => [p[0], 17.2 - Math.abs(p[0]) * 0.89, -0.06];
+      wall.face(ash, b, a, roof(a), roof(b), s < 0);
+    }
+    wall.block(ash, s * 5.03, 6.6, -2.3, 1.12, 13.2, 4.45);
+    for (let i = 0; i < 3; i++) {
+      const x = s * (2.71 + 0.27 * i),
+        z = 0.48 + 0.405 * i;
+      cut.shaft(stone(), x, z, [
+        [0.24, 0],
+        [0.24, 0.51],
+        [0.16, 0.64],
+        [0.16, 0.81],
+        [0.125, 0.86],
+        [0.125, 3.63],
+        [0.19, 3.79],
+        [0.23, 4.03],
+        [0.23, 4.15],
+      ]);
+    }
+    cut.block(ash, s * 3.87, 4.08, 1.08, 1.45, 0.23, 1.72);
+    cut.block(soot, s * 3.85, 0.38, 1, 1.55, 0.76, 1.8);
+    for (let j = 0; j < 6; j++) {
+      cut.block(stone(), s * 3.86, 1.055 + 0.525 * j, 1.53, 0.64, 0.503, 0.23 + 0.09 * random());
+    }
+    // Upper roof, lead flashing, carved stone coping and broken ridge.
+    cut.sweep(
+      ash,
+      [
+        [0, -5],
+        [0, 0.31],
+        [0.17, 0.51],
+        [0.37, 0.51],
+        [0.42, -5],
+      ],
+      1,
+      (r, z, t) => [s * 5.4 * t, 17.2 - 4.806 * t + r, z],
+      s > 0,
+    );
+    for (let i = 1; i < 9; i++) {
+      if (random() < 0.28) continue;
+      const h = 0.2 + 0.5 * random();
+      cut.block(stone(), s * i * 0.57, 17.43 - 0.507 * i + h / 2, 0.2, 0.22, h, 0.36, s * 0.13);
+    }
+  }
+
+  // A barred, furnace-lit nave. Framing reaches into a deep shadowed tunnel.
+  wall.block(black, 0, 5, -2.76, 9, 10, 0.45);
+  // The low bank of hot coals fades into soot overhead. Varying the glow
+  // across the reveal gives the bars a readable silhouette without a light.
+  const hearth = ([x, y]: P) => {
+    const air = 0.12 * Math.sin(8 * x) + 0.08 * Math.cos(5 * y + 3 * x);
+    const f = Math.exp(-0.23 * x * x - 0.28 * (y - 0.75 + air) ** 2);
+    return new THREE.Color(0.005 + 0.91 * f, 0.002 + 0.22 * f * f, 0.002 + 0.04 * f * f).getHex();
+  };
+  for (let i = -6; i < 6; i++)
+    for (let j = 0; j < 10; j++) {
+      const x = i * 0.42,
+        y = j * 0.52;
+      glass.face(
+        hearth,
+        [x, y, -2.51],
+        [x + 0.42, y, -2.51],
+        [x + 0.42, y + 0.52, -2.51],
+        [x, y + 0.52, -2.51],
+      );
+    }
+  for (const s of [-1, 1]) {
+    for (const y of [1.39, 3.61]) {
+      metal.block(0xa98c73, s * 1.19, y, -0.59, 0.13, 1.13, 0.08, 2.38 * s);
+    }
+  }
+  for (let i = -7; i <= 7; i++) {
+    const x = i * 0.34,
+      h = spring + Math.sqrt(4 * 2.48 ** 2 - (Math.abs(x) + 2.48) ** 2);
+    metal.block(0x968474, x, h * 0.5, -0.75, 0.103, h, 0.18);
+    metal.shaft(
+      brass,
+      x,
+      -0.75,
+      [
+        [0.013, 0.25],
+        [0.125, 0.72],
+        [0.075, 0.89],
+      ],
+      4,
+    );
+  }
+  for (let i = 0; i < 6; i++) {
+    const y = 0.83 + i * 1.11,
+      half = Math.sqrt(4 * 2.48 ** 2 - Math.max(0, y - spring) ** 2) - 2.48;
+    metal.block(0xa49787, 0, y, -0.67, half * 2, 0.134, 0.18);
+    for (let j = -Math.floor(half / 0.68); j <= Math.floor(half / 0.68); j++) {
+      metal.block(brass, 0.68 * j, y, -0.55, 0.08, 0.081, 0.09);
+    }
+  }
+  for (let i = 0; i < 3; i++)
+    cut.block(stone(), 0, 0.085 + 0.17 * i, 0.9 - 0.34 * i, 5.75 - 0.32 * i, 0.17, 2.61 - 0.68 * i);
+
+  // Rose window, radial mullions and ten inset cusped petals in aged metal.
+  const roseY = 13.61;
+  function ring(batch: Masonry, color: number, x: number, y: number, profile: Profile, n: number) {
+    batch.sweep(color, profile, n, (r, z, t) => [x + Math.cos(t * tau) * r, y + Math.sin(t * tau) * r, z]);
+  }
+  ring(
+    cut,
+    pale,
+    0,
+    roseY,
+    [
+      [1.64, 0],
+      [1.64, 0.32],
+      [1.74, 0.41],
+      [1.88, 0.33],
+      [1.95, 0.45],
+      [2.12, 0.35],
+      [2.12, -0.14],
+    ],
+    28,
   );
-  let lift = 0;
-  let previous = 0;
+  ring(
+    metal,
+    brass,
+    0,
+    roseY,
+    [
+      [0.32, 0.1],
+      [0.32, 0.28],
+      [0.49, 0.28],
+      [0.54, 0.09],
+    ],
+    12,
+  );
+  for (let j = 0; j < 10; j++) {
+    const a = (tau * j) / 10;
+    const p = (x: number, y: number, z: number): P => [
+      x * Math.cos(a) - y * Math.sin(a),
+      roseY + x * Math.sin(a) + y * Math.cos(a),
+      z,
+    ];
+    const tint = [0xffbc66, 0xd04722, 0xff8441, 0xe7652f, 0xae441e][j % 5];
+    for (let k = 0; k < 3; k++) {
+      const b = (k * tau) / 30,
+        c = ((k + 1) * tau) / 30;
+      glass.face(
+        tint,
+        p(0, 0, 0.035),
+        p(Math.cos(b) * 1.7, Math.sin(b) * 1.7, 0.035),
+        p(Math.cos(c) * 1.7, Math.sin(c) * 1.7, 0.035),
+      );
+    }
+    metal.face(ash, p(0.4, -0.048, 0.15), p(1.68, -0.048, 0.15), p(1.68, 0.048, 0.15), p(0.4, 0.048, 0.15));
+    const [x, y] = p(1.15, 0.372, 0);
+    ring(
+      metal,
+      ash,
+      x,
+      y,
+      [
+        [0.292, 0.07],
+        [0.292, 0.153],
+        [0.38, 0.153],
+      ],
+      10,
+    );
+  }
+  function pinnacle(x: number, y: number, z: number, r: number, h: number) {
+    cut.shaft(
+      ash,
+      x,
+      z,
+      [
+        [r, y - 0.24],
+        [r, y],
+        [r * 0.78, y + 0.17],
+        [r * 0.78, y + h * 0.29],
+        [r * 0.94, y + h * 0.31],
+        [0.04, y + h],
+      ],
+      4,
+    );
+    metal.shaft(
+      brass,
+      x,
+      z,
+      [
+        [0.05, y + h - 0.2],
+        [0.09, y + h],
+        [0.01, y + h + 0.44],
+      ],
+      4,
+    );
+  }
+  pinnacle(0, 17.34, 0.11, 0.28, 1.78);
+
+  for (const s of [-1, 1]) {
+    const tower = s * 6.28;
+    wall.block(ash, tower, 7, -0.59, 3.68, 14, 5.56);
+    // Belfry corbels, paired windows, steep slate roof and needle-like finials.
+    for (const y of [1.13, 8.87, 13.63]) {
+      cut.shaft(
+        stone(),
+        tower,
+        -0.59,
+        [
+          [1.79, y - 0.36],
+          [2, y - 0.12],
+          [2, y + 0.05],
+          [2.08, y + 0.12],
+          [2.08, y + 0.25],
+          [1.78, y + 0.25],
+        ],
+        4,
+        1.49,
+      );
+    }
+    cut.shaft(
+      soot,
+      tower,
+      -0.59,
+      [
+        [1.95, 13.87],
+        [1.49, 14.6],
+        [0.105, s < 0 ? 20.47 : 19.3],
+      ],
+      8,
+    );
+    for (const q of [-1, 1]) {
+      lancet(tower + q * 0.57, 9.6, 11.99, 2.219, 0.412, q === s);
+      for (const f of [-1, 1]) {
+        const x = tower + q * 1.42,
+          z = -0.59 + f * 2.46;
+        pinnacle(x, 13.93, z, 0.39, s > 0 && f > 0 && q > 0 ? 1 : 3.02);
+      }
+      const x = tower + q * 1.4;
+      cut.shaft(
+        stone(),
+        x,
+        2.14,
+        [
+          [0.59, 0],
+          [0.59, 1.39],
+          [0.49, 1.64],
+          [0.49, 4.14],
+          [0.4, 4.43],
+          [0.4, 7.7],
+          [0.33, 8.02],
+          [0.33, 12.28],
+          [0.07, 13.04],
+        ],
+        4,
+        2.68,
+      );
+      for (const y of [1.38, 4.11, 7.71]) cut.block(ash, x, y, 2.94, 1.19 - y * 0.04, 0.15, 1.79 - y * 0.09);
+    }
+    // A collapsed outer aisle on the right leaves a jagged silhouette.
+    wall.block(0xb7b0a2, 10.45 * s, 3.8, -1.64, 4.96, 7.6, 3.16);
+    for (let i = 0; i < 7; i++) {
+      const h = (s < 0 ? 2.5 : 1.3) * (1 - i / 7) + random() * 0.86;
+      wall.block(stone(), s * (8.39 + i * 0.69), 7.56 + h * 0.5, -1.64, 0.704, h, 3.12);
+    }
+    for (const q of [-1, 1]) lancet(s * (10.14 + q * 0.76), 1.5, 5.62, -0.029, 0.52, q === 1 && s < 0);
+    cut.shaft(
+      ash,
+      12.17 * s,
+      0.32,
+      [
+        [0.82, 0],
+        [0.82, 2.1],
+        [0.66, 2.62],
+        [0.66, 6.93],
+        [0.57, 7.3],
+        [0.57, 8.31],
+      ],
+      4,
+      1.97,
+    );
+    pinnacle(12.17 * s, 8.19, 0.32, 0.63, s < 0 ? 4.28 : 2);
+
+    // Pleats remain tight at the bronze rail, loosening into shredded tails.
+    metal.block(brass, tower, 8.44, 2.6, 2.4, 0.075, 0.1);
+    const cloth = (i: number, j: number): P => {
+      const u = i / 23,
+        t = j / 5;
+      const wear = ((i * 37 + i * i * 11 + (s + 1) * 3) % 29) / 29;
+      const hem = (s > 0 ? 4.63 : 4.12) + 0.91 * Math.sin(Math.PI * u) + wear * (s > 0 ? 0.81 : 1.67);
+      return [
+        tower + (u - 0.5) * 1.71 + 0.21 * Math.sin(3 * t) * s * t,
+        8.43 - t * hem - 0.095 * Math.sin(Math.PI * u),
+        2.61 + 0.103 * Math.cos(26 * u + 2 * t) + 0.15 * Math.sin(9 * u + 4 * t) * t + 0.12 * t,
+      ];
+    };
+    for (let i = 0; i < 23; i++)
+      for (let j = 0; j < 5; j++) {
+        if ((i === 6 || i === 16 || i === 18) && j === 4) continue;
+        const edge = i === 1 || i === 21;
+        velvet.face(
+          edge ? 0xc19159 : 0xa42222,
+          cloth(i, j + 1),
+          cloth(i + 1, j + 1),
+          cloth(i + 1, j),
+          cloth(i, j),
+        );
+      }
+
+    // Lit slits at shoulder height frame the altar at close range.
+    lancet(tower, 0.72, 2.26, 2.208, 0.4, true);
+    for (let i = 0; i < 8; i++) {
+      const w = 0.23 + random() * 0.68;
+      cut.block(
+        stone(),
+        s * (4.6 + random() * 7.63),
+        w * 0.15,
+        1.83 + random() * 1.57,
+        w,
+        w * 0.61,
+        w * 0.81,
+        random() * 0.44 - 0.22,
+      );
+    }
+  }
+
+  const clothMaterial = surface('cloth', 0xffffff, 0.9);
+  clothMaterial.side = THREE.DoubleSide;
+  const fire = new THREE.MeshBasicMaterial({ toneMapped: false });
+  wall.addTo(root, surface('wall', 0xffffff, 0.32), 'Coursed masonry');
+  cut.addTo(root, surface('rock', 0xffffff, 0.55), 'Carved limestone');
+  metal.addTo(root, surface('iron', 0xffffff, 0.66), 'Portcullis and tracery');
+  velvet.addTo(root, clothMaterial, 'Riven standards');
+  glass.addTo(root, fire, 'Furnace and leaded glass');
+
+  let previous = 0,
+    heat = 0;
   return {
     root,
     animate(time: number, awake: boolean) {
-      const dt = Math.min(0.1, Math.max(0, time - previous));
+      const dt = THREE.MathUtils.clamp(time - previous, 0, 0.1);
       previous = time;
-      lift = THREE.MathUtils.damp(lift, awake ? 1 : 0, 6, dt);
-      visor.color.setScalar((0.7 + 3.1 * lift) * (1 + 0.16 * Math.sin(time * 4)));
-      coals.color.setScalar(0.74 + lift + 0.15 * Math.sin(time * 5));
-      for (let i = 0; i < fists.length; i++) {
-        fists[i].position.y = lift * (1.06 + Math.sin(time * 3.8 + i * Math.PI) * 0.5);
-      }
+      heat = THREE.MathUtils.damp(heat, awake ? 1 : 0, 5, dt);
+      const flicker = 1 + 0.091 * Math.sin(5.7 * time) + 0.046 * Math.sin(13.3 * time);
+      fire.color.setRGB((0.84 + 2.7 * heat) * flicker, (0.73 + 0.84 * heat) * flicker, 0.72);
     },
   };
 }

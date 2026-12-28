@@ -33,7 +33,7 @@ export class Heist {
   y = 0;
   vy = 0;
   yaw = 0;
-  pitch = 0.104;
+  pitch = 0.063;
   face = Math.PI;
   thiefX = 1.9;
   thiefZ = field.altar - 3;
