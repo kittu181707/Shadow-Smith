@@ -1,21 +1,21 @@
 import * as THREE from 'three';
-import { surface } from './surfaces.js';
+import { patch, surface } from './surfaces.js';
 
 // Patterns and joint offsets are in cm. The raid steers these rigs along local +Z.
-type Point = [number, number, number];
-type Section = [y: number, width: number, depth: number, z?: number, x?: number];
+export type Point = [number, number, number];
+export type Section = [y: number, width: number, depth: number, z?: number, x?: number];
 const tau = 2 * Math.PI;
-const umber = 0x604638,
-  soot = 0x342e2d,
+const umber = 0x6c4e3c,
+  soot = 0x443a35,
   hem = 0xb08056,
   steel = 0xadb5bc,
   brass = 0xe1b275,
-  oxblood = 0xb02829,
-  claret = 0x751e24;
+  oxblood = 0x9c2224,
+  claret = 0x661a20;
 const { cos, sin, abs, pow } = Math;
 const curve = (x: number, n: number) => Math.sign(x) * pow(abs(x), n);
 
-function joint(parent: THREE.Group, name: string, x: number, y: number, z: number) {
+export function joint(parent: THREE.Group, name: string, x: number, y: number, z: number) {
   const bone = new THREE.Group();
   bone.name = name;
   bone.position.set(x * 0.01, y * 0.01, z * 0.01);
@@ -25,7 +25,7 @@ function joint(parent: THREE.Group, name: string, x: number, y: number, z: numbe
 
 // Each joint accumulates indexed patches in one buffer per finish. Rings may
 // shift off axis, broaden at bony landmarks or flatten into a hammered bevel.
-class Pattern {
+export class Pattern {
   private xyz: number[] = [];
   private rgb: number[] = [];
   private uv: number[] = [];
@@ -64,7 +64,7 @@ class Pattern {
       tint,
       n,
       sections.length - 1,
-      (u, v, i, j) => {
+      (u, v, _i, j) => {
         const [y, rx, rz, z = 0, x = 0] = sections[j];
         const a = tau * u;
         const p: Point = [x + rx * curve(sin(a), power), y, z + rz * curve(cos(a), power)];
@@ -140,7 +140,7 @@ function hood(fabric: Pattern, skin: Pattern) {
     oxblood,
     30,
     arc.length - 1,
-    (u, v, i, j) => shell(u, j),
+    (u, _v, _i, j) => shell(u, j),
     (u, v) => 0.56 + 0.48 * v + 0.15 * cos(6 * tau * u + 2 * v),
   );
   for (const side of [0, 1]) {
@@ -303,7 +303,7 @@ function harness(p: Pattern, metal: Pattern, enemy: boolean) {
         [s * -12, 46, d * 12],
         [s * -16, 53, d * 7.8],
       ];
-      p.patch(0x8a573c, 3, path.length - 1, (u, v, i, j) => {
+      p.patch(0x8a573c, 3, path.length - 1, (u, _v, i, j) => {
         const [x, y, z] = path[j];
         return [
           x + (u - 0.5) * s * 3.6,
@@ -483,7 +483,7 @@ function mantle(spine: THREE.Group, cloth: THREE.Material, enemy: boolean) {
 
 function legs(upper: Pattern, boot: Pattern, armor: Pattern, shoe: Pattern, side: number) {
   upper.loft(
-    0x494242,
+    0x5c4f49,
     [
       [-46, 4, 4],
       [-43, 6, 7],
@@ -752,6 +752,15 @@ function makeActor(enemy: boolean) {
       m.color.setRGB(2.1, 2.95, 5.55);
       m.metalness = 0.38;
       m.normalScale.setScalar(0.48);
+      m.roughness = 0.36;
+      // Keep the scan's scratches, lose its orange rust: this armour is looked after.
+      patch(m, 'steel', (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {float l=dot(diffuseColor.rgb,vec3(.3,.5,.2));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(l)*vec3(.95,1.,1.08),.86)*.8;}`,
+        );
+      });
     }
     m.vertexColors = true;
     m.side = THREE.DoubleSide;

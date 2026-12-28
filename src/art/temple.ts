@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { surface } from './surfaces.js';
 
-type P = [number, number, number];
-type Profile = [number, number][];
+export type P = [number, number, number];
+export type Profile = [number, number][];
 const tau = Math.PI * 2;
 
 // Faces share a metre-based projection across the coursed stone. Pick the
 // dominant plane per face so even the deep reveals have texture coordinates.
-class Masonry {
+export class Masonry {
   private xyz: number[] = [];
   private uv: number[] = [];
   private colors: number[] = [];
@@ -95,7 +95,7 @@ class Masonry {
     material.vertexColors = true;
     const mesh = new THREE.Mesh(g, material);
     mesh.name = name;
-    mesh.receiveShadow = material instanceof THREE.MeshStandardMaterial;
+    mesh.receiveShadow = mesh.castShadow = material instanceof THREE.MeshStandardMaterial;
     group.add(mesh);
   }
 }
@@ -106,9 +106,39 @@ function arch(r: number, t: number) {
   return [r * (2 * Math.cos((Math.PI * t) / 3) - 1), 2 * r * Math.sin((Math.PI * t) / 3)];
 }
 
-export function makeTemple() {
+export type TempleStyle = {
+  name: string;
+  seed: number;
+  /** Leaded glass, five rose petals and the glow behind the gate. */
+  glass: number;
+  rose: number[];
+  glow: [number, number, number];
+  banner: number;
+  trim: number;
+  masonry: number;
+  carving: number;
+  /** Tower roof heights: left, right. */
+  spires: [number, number];
+  /** How far the outer aisles have fallen in: left, right. */
+  ruin: [number, number];
+};
+export const IRON_TEMPLE: TempleStyle = {
+  name: 'Iron',
+  seed: 711,
+  glass: 0xe97539,
+  rose: [0xffbc66, 0xd04722, 0xff8441, 0xe7652f, 0xae441e],
+  glow: [0.91, 0.22, 0.04],
+  banner: 0xa42222,
+  trim: 0xca8856,
+  masonry: 0xffffff,
+  carving: 0xffffff,
+  spires: [20.47, 19.3],
+  ruin: [2.5, 1.3],
+};
+
+export function makeTemple(style: TempleStyle = IRON_TEMPLE) {
   const root = new THREE.Group();
-  root.name = 'Iron Guardian • West front';
+  root.name = style.name + ' temple • West front';
   const wall = new Masonry(),
     cut = new Masonry(),
     metal = new Masonry(),
@@ -118,8 +148,8 @@ export function makeTemple() {
     pale = 0xfff4dd,
     soot = 0x787875,
     black = 0x241d20,
-    brass = 0xca8856;
-  let seed = 711;
+    brass = style.trim;
+  let seed = style.seed;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
@@ -135,7 +165,7 @@ export function makeTemple() {
       [r + 0.17, z - 0.02],
     ];
     const pane = lit ? glass : cut;
-    const tint = lit ? 0xe97539 : black;
+    const tint = lit ? style.glass : black;
     pane.face(tint, [x - r, base, z], [x + r, base, z], [x + r, spring, z], [x - r, spring, z]);
     for (const s of [-1, 1]) {
       const arcPoint = (radius: number, h: number, t: number): P => {
@@ -254,7 +284,7 @@ export function makeTemple() {
   const hearth = ([x, y]: P) => {
     const air = 0.12 * Math.sin(8 * x) + 0.08 * Math.cos(5 * y + 3 * x);
     const f = Math.exp(-0.23 * x * x - 0.28 * (y - 0.75 + air) ** 2);
-    return new THREE.Color(0.005 + 0.91 * f, 0.002 + 0.22 * f * f, 0.002 + 0.04 * f * f).getHex();
+    return new THREE.Color(0.004 + style.glow[0] * f, 0.002 + style.glow[1] * (0.4 * f + 0.6 * f * f), 0.002 + style.glow[2] * (0.4 * f + 0.6 * f * f)).getHex();
   };
   for (let i = -6; i < 6; i++)
     for (let j = 0; j < 10; j++) {
@@ -341,7 +371,7 @@ export function makeTemple() {
       roseY + x * Math.sin(a) + y * Math.cos(a),
       z,
     ];
-    const tint = [0xffbc66, 0xd04722, 0xff8441, 0xe7652f, 0xae441e][j % 5];
+    const tint = style.rose[j % 5];
     for (let k = 0; k < 3; k++) {
       const b = (k * tau) / 30,
         c = ((k + 1) * tau) / 30;
@@ -424,7 +454,7 @@ export function makeTemple() {
       [
         [1.95, 13.87],
         [1.49, 14.6],
-        [0.105, s < 0 ? 20.47 : 19.3],
+        [0.105, s < 0 ? style.spires[0] : style.spires[1]],
       ],
       8,
     );
@@ -459,7 +489,7 @@ export function makeTemple() {
     // A collapsed outer aisle on the right leaves a jagged silhouette.
     wall.block(0xb7b0a2, 10.45 * s, 3.8, -1.64, 4.96, 7.6, 3.16);
     for (let i = 0; i < 7; i++) {
-      const h = (s < 0 ? 2.5 : 1.3) * (1 - i / 7) + random() * 0.86;
+      const h = (s < 0 ? style.ruin[0] : style.ruin[1]) * (1 - i / 7) + random() * 0.86;
       wall.block(stone(), s * (8.39 + i * 0.69), 7.56 + h * 0.5, -1.64, 0.704, h, 3.12);
     }
     for (const q of [-1, 1]) lancet(s * (10.14 + q * 0.76), 1.5, 5.62, -0.029, 0.52, q === 1 && s < 0);
@@ -498,7 +528,7 @@ export function makeTemple() {
         if ((i === 6 || i === 16 || i === 18) && j === 4) continue;
         const edge = i === 1 || i === 21;
         velvet.face(
-          edge ? 0xc19159 : 0xa42222,
+          edge ? 0xc19159 : style.banner,
           cloth(i, j + 1),
           cloth(i + 1, j + 1),
           cloth(i + 1, j),
@@ -525,9 +555,9 @@ export function makeTemple() {
 
   const clothMaterial = surface('cloth', 0xffffff, 0.9);
   clothMaterial.side = THREE.DoubleSide;
-  const fire = new THREE.MeshBasicMaterial({ toneMapped: false });
-  wall.addTo(root, surface('wall', 0xffffff, 0.32), 'Coursed masonry');
-  cut.addTo(root, surface('rock', 0xffffff, 0.55), 'Carved limestone');
+  const fire = new THREE.MeshBasicMaterial();
+  wall.addTo(root, surface('wall', style.masonry, 0.32), 'Coursed masonry');
+  cut.addTo(root, surface('rock', style.carving, 0.55), 'Carved limestone');
   metal.addTo(root, surface('iron', 0xffffff, 0.66), 'Portcullis and tracery');
   velvet.addTo(root, clothMaterial, 'Riven standards');
   glass.addTo(root, fire, 'Furnace and leaded glass');
@@ -536,12 +566,12 @@ export function makeTemple() {
     heat = 0;
   return {
     root,
-    animate(time: number, awake: boolean) {
+    animate(time: number, awake: boolean, power = 1) {
       const dt = THREE.MathUtils.clamp(time - previous, 0, 0.1);
       previous = time;
       heat = THREE.MathUtils.damp(heat, awake ? 1 : 0, 5, dt);
       const flicker = 1 + 0.091 * Math.sin(5.7 * time) + 0.046 * Math.sin(13.3 * time);
-      fire.color.setRGB((0.84 + 2.7 * heat) * flicker, (0.73 + 0.84 * heat) * flicker, 0.72);
+      fire.color.setScalar((1.5 + 2.2 * heat) * flicker * power);
     },
   };
 }
