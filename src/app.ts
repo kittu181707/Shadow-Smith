@@ -234,6 +234,13 @@ export function boot(container: HTMLElement) {
       row(button('Back', back));
     } else if (which === 'credits') {
       say('h1', '', 'Credits');
+      say('p', 'copy', 'Shadow Smith by kittu181707 and vivekyarra');
+      const licenceLink = make('a', '', p);
+      licenceLink.href = 'https://creativecommons.org/licenses/by/4.0/';
+      licenceLink.target = '_blank';
+      licenceLink.rel = 'noopener';
+      licenceLink.textContent = 'Creative Commons Attribution 4.0';
+      licenceLink.style.color = 'inherit';
       const l = make('ul', 'ss-keys ss-credits', p);
       for (const [what, who, licence, link] of CREDITS) {
         const li = make('li', '', l);

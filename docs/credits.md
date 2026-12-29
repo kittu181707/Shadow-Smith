@@ -1,4 +1,10 @@
-# Character credits
+# Shadow Smith credits
+
+Game by [kittu181707](https://github.com/kittu181707) and [vivekyarra](https://github.com/vivekyarra). The Iron Heist checkpoint and five-temple campaign share the same game history.
+
+## Character credits
+
+The [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/) applies to the marked models. See the source links below for each artist's original work.
 
 Every model was converted to metal-rough materials, resized and compressed. Colours, shaders, poses and animation were changed for the game. Sources come from Sketchfab, by way of the Objaverse dataset, which records each licence.
 

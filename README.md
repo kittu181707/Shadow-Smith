@@ -1,5 +1,7 @@
 # The Shadow Smith
 
+A team game by [kittu181707](https://github.com/kittu181707) and [vivekyarra](https://github.com/vivekyarra).
+
 Five sacred temples. Five stolen elements. One sword to break a curse.
 
 A third-person heist adventure that runs in the browser. The Hollow King has taken every shadow in the valley and your little sister will not wake. Steal five elements from their guardians, defend them at home, forge the Dawnblade and cut the curse. A first play takes about 15 to 25 minutes.
@@ -53,7 +55,14 @@ Gamepads and touch screens work too.
 
 ### Sandbox Studio
 
-`src/game.ts` and `src/night-raid.ts` mount the same game inside a Genesys project. Copy `src` and `assets` into a fresh Studio project, add `three` and one **Night Raid** component at the world root, then press Play. The web build is the tested one. The Studio adapter has only been type-checked against Genesys 21.0.1.
+The web preview and Sandbox Studio share the campaign, models, controls and audio. The Studio entry files are [game.ts](src/game.ts) and [night-raid.ts](src/night-raid.ts). The Studio game mode starts the campaign in a separate WebGL canvas inside the game container.
+
+1. Create a **3rd Person Movement** project with Sandbox Studio. Our local project uses Genesys 21.0.1.
+2. Merge this repository’s `src` and `assets` directories into the project. Keep the SDK-provided packages, configuration and scene. The web-only entry point `src/main.ts` is optional. Use the Studio project's own Three.js dependency.
+3. In the Studio project root run `pnpm build` to type-check. Reopen the project in Studio. Add one **Night Raid** component at the world root if it is missing. Leave the default game mode override empty.
+4. Save and start **Play** to rebuild the game in Studio. Choose **Begin** for the story. The standalone web build in `dist/` is for browser testing.
+
+The web tests simulate the campaign and individual temples. They do not verify publishing or replace testing in the Studio editor.
 
 ## Credits
 
